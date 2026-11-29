@@ -41,34 +41,68 @@ export async function GET(request: Request) {
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
   const runId = crypto.randomUUID();
 
+  // 2. Ambil Platform ID TikTok
+  const { data: platformData, error: platformError } = await supabase
+    .from('platforms')
+    .select('id')
+    .eq('name', 'tiktok')
+    .single();
+
+  if (platformError || !platformData) {
+    console.error('Platform TikTok tidak ditemukan:', platformError);
+    return NextResponse.json({ error: 'Platform TikTok tidak ditemukan' }, { status: 500 });
+  }
+
+  // 3. Ambil semua token TikTok yang valid
+  const { data: tokens, error: tokenError } = await supabase
+    .from('tiktok_tokens')
+    .select('*')
+    .not('store_id', 'is', null)
+    .not('shop_cipher', 'is', null);
+
+  if (tokenError || !tokens || tokens.length === 0) {
+    console.error('Token tidak ditemukan:', tokenError);
+    return NextResponse.json({ message: 'No active tokens found' });
+  }
+
+  // 4. INSERT LOG AWAL (status 'running') - DI LUAR TRY-CATCH
+  let logId: string | null = null;
   try {
-    // 2. Ambil Platform ID TikTok
-    const { data: platformData } = await supabase
-      .from('platforms')
+    const { data: logData, error: logError } = await supabase
+      .from('finance_sync_logs')
+      .insert({
+        run_id: runId,
+        store_id: tokens[0].store_id,
+        platform_id: platformData.id,
+        trigger_type: 'cron',
+        sync_type: 'settlement',
+        status: 'running',
+        total_processed: 0,
+        total_settled: 0,
+      })
       .select('id')
-      .eq('name', 'tiktok')
       .single();
 
-    if (!platformData) throw new Error('Platform TikTok tidak ditemukan');
-
-    // 3. Ambil semua token TikTok yang valid (punya store_id & cipher)
-    const { data: tokens, error: tokenError } = await supabase
-      .from('tiktok_tokens')
-      .select('*')
-      .not('store_id', 'is', null)
-      .not('shop_cipher', 'is', null);
-
-    if (tokenError || !tokens || tokens.length === 0) {
-      return NextResponse.json({ message: 'No active tokens found' });
+    if (logError) {
+      console.error('Gagal insert log awal:', logError);
+    } else {
+      logId = logData.id;
+      console.log('Log ID:', logId);
     }
+  } catch (logErr) {
+    console.error('Exception saat insert log:', logErr);
+  }
 
-    let totalProcessed = 0;
-    let totalSettled = 0;
-    let hasError = false;
+  // 5. LOGIC UTAMA
+  let totalProcessed = 0;
+  let totalSettled = 0;
+  let hasError = false;
 
-    // 4. Loop per Shop
+  try {
     for (const token of tokens) {
       try {
+        console.log(`Processing shop: ${token.shop_id}`);
+        
         const tokenData = await getValidTikTokToken(
           supabase,
           token.shop_id,
@@ -76,7 +110,6 @@ export async function GET(request: Request) {
           appSecret
         );
 
-        // Hitung rentang waktu 7 hari terakhir (Unix Timestamp)
         const now = Math.floor(Date.now() / 1000);
         const sevenDaysAgo = now - (7 * 24 * 60 * 60);
 
@@ -96,20 +129,31 @@ export async function GET(request: Request) {
         params.sign = sign;
 
         const url = `https://open-api.tiktokglobalshop.com${path}?${new URLSearchParams(params).toString()}`;
+        console.log('Calling TikTok API:', url);
 
         const response = await fetch(url, {
           method: 'GET',
           headers: { 'x-tts-access-token': tokenData.access_token }
         });
 
-        if (!response.ok) throw new Error(`API Error: ${response.status}`);
+        if (!response.ok) {
+          console.error(`API Error: ${response.status} ${response.statusText}`);
+          hasError = true;
+          continue;
+        }
         
         const result = await response.json();
-        if (result.code !== 0) throw new Error(result.message);
+        console.log('TikTok API Response:', JSON.stringify(result).substring(0, 200));
+
+        if (result.code !== 0) {
+          console.error('TikTok API Error:', result.message);
+          hasError = true;
+          continue;
+        }
 
         const statements = result.data?.statements || [];
+        console.log(`Found ${statements.length} statements`);
 
-        // 5. Upsert ke tabel settlements
         for (const stmt of statements) {
           const { error: upsertError } = await supabase
             .from('settlements')
@@ -117,9 +161,9 @@ export async function GET(request: Request) {
               external_settlement_id: stmt.statement_id,
               store_id: tokenData.store_id,
               platform_id: platformData.id,
-              shop_id: token.shop_id, // Kolom baru yang kita tambahkan
+              shop_id: token.shop_id,
               gross_amount: parseFloat(stmt.gross_amount || '0'),
-              platform_fee: parseFloat(stmt.service_fee_amount || '0'), // Sesuaikan nama field jika beda
+              platform_fee: parseFloat(stmt.service_fee_amount || '0'),
               net_amount: parseFloat(stmt.settlement_amount || '0'),
               status: 'SETTLED',
               settled_at: stmt.settle_time ? new Date(stmt.settle_time * 1000).toISOString() : null,
@@ -136,28 +180,44 @@ export async function GET(request: Request) {
         }
         totalProcessed += statements.length;
 
-      } catch (err: any) {
-        console.error(`Error processing shop ${token.shop_id}:`, err.message);
+      } catch (shopErr: any) {
+        console.error(`Error processing shop ${token.shop_id}:`, shopErr.message);
         hasError = true;
       }
     }
-
-    // 6. Catat Log
-    await supabase.from('finance_sync_logs').insert({
-      run_id: runId,
-      store_id: tokens[0].store_id, // Simplifikasi log
-      platform_id: platformData.id,
-      trigger_type: 'cron',
-      sync_type: 'settlement',
-      status: hasError ? 'partial' : 'success',
-      total_processed: totalProcessed,
-      total_settled: totalSettled,
-    });
-
-    return NextResponse.json({ success: true, settled: totalSettled });
-
-  } catch (err: any) {
-    console.error('Cron Finance Fatal Error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (mainErr: any) {
+    console.error('Main logic error:', mainErr.message);
+    hasError = true;
   }
+
+  // 6. UPDATE LOG AKHIR - DI LUAR TRY-CATCH
+  if (logId) {
+    try {
+      const { error: updateError } = await supabase
+        .from('finance_sync_logs')
+        .update({
+          status: hasError ? 'partial' : 'success',
+          total_processed: totalProcessed,
+          total_settled: totalSettled,
+          finished_at: new Date().toISOString(),
+        })
+        .eq('id', logId);
+
+      if (updateError) {
+        console.error('Gagal update log:', updateError);
+      } else {
+        console.log('Log updated successfully');
+      }
+    } catch (updateErr) {
+      console.error('Exception saat update log:', updateErr);
+    }
+  }
+
+  return NextResponse.json({ 
+    success: true, 
+    settled: totalSettled,
+    processed: totalProcessed,
+    hasError,
+    logId 
+  });
 }

@@ -11,11 +11,20 @@ interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
+export interface ChannelSummary {
+  shop_id: string;
+  store_name: string;
+  unsettled: number;
+  settled: number;
+  saldo_tiktok: number;
+  withdrawn: number;
+  pending_withdrawal: number;
+}
+
 export default async function PesananPage({ searchParams }: PageProps) {
   const resolvedSearchParams = await searchParams;
   const activeTab = (resolvedSearchParams.tab as string) || "logistik";
 
-  // Filter Logistik
   const statusFilter = (resolvedSearchParams.status as string) || "";
   const startDate = (resolvedSearchParams.startDate as string) || "";
   const endDate = (resolvedSearchParams.endDate as string) || "";
@@ -23,12 +32,9 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
   let orders: any[] = [];
   let settlements: any[] = [];
-  let totalSettled = 0;
-  let totalWithdrawn = 0;
+  let channels: ChannelSummary[] = [];
 
-  // --- FETCHING DATA BERDASARKAN TAB ---
   if (activeTab === "logistik") {
-    // Ambil semua status kecuali UNPAID & AWAITING_SHIPMENT
     const allowedStatuses = ['AWAITING_COLLECTION', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'RETURNED', 'CANCELLED'];
 
     let query = supabaseServer
@@ -43,28 +49,60 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
     orders = data || [];
-  } 
+  }
   else if (activeTab === "terbayar") {
-    // 1. Ambil data Settlements (Uang Masuk)
+    // 1. Settlements + status + shop_id + nama toko
     const { data } = await supabaseServer
       .from("settlements")
-      .select(`id, net_amount, settled_at, orders (external_order_id, stores(name))`)
-      .order("settled_at", { ascending: false });
-    
+      .select(`id, shop_id, status, net_amount, settled_at, external_settlement_id, orders (external_order_id), stores (name)`)
+      .order("settled_at", { ascending: false, nullsFirst: false });
+
     settlements = data || [];
-    totalSettled = settlements.reduce((sum, s) => sum + Number(s.net_amount), 0);
 
-    // 2. Ambil data Withdrawals (Uang Keluar)
-    const { data: withdrawals } = await supabaseServer.from("withdrawals").select("amount");
-    totalWithdrawn = withdrawals?.reduce((sum, w) => sum + Number(w.amount), 0) || 0;
+    // 2. Withdrawals + status + shop_id
+    const { data: withdrawals } = await supabaseServer
+      .from("withdrawals")
+      .select("shop_id, status, amount");
+
+    // 3. Group per channel (shop_id)
+    const channelMap = new Map<string, ChannelSummary>();
+
+    for (const s of settlements) {
+      const key = s.shop_id || "unknown";
+      if (!channelMap.has(key)) {
+        channelMap.set(key, {
+          shop_id: key,
+          store_name: (s.stores as any)?.name || "Toko",
+          unsettled: 0,
+          settled: 0,
+          saldo_tiktok: 0,
+          withdrawn: 0,
+          pending_withdrawal: 0,
+        });
+      }
+      const c = channelMap.get(key)!;
+      if (s.status === "SETTLED") c.settled += Number(s.net_amount);
+      if (s.status === "UNSETTLED") c.unsettled += Number(s.net_amount);
+    }
+
+    for (const w of withdrawals || []) {
+      const key = w.shop_id || "unknown";
+      const c = channelMap.get(key);
+      if (!c) continue; // channel belum punya settlement -> lewati
+      if (w.status === "COMPLETED") c.withdrawn += Number(w.amount);
+      if (w.status === "PENDING") c.pending_withdrawal += Number(w.amount);
+    }
+
+    channels = [...channelMap.values()].map(c => ({
+      ...c,
+      saldo_tiktok: c.settled - c.withdrawn,
+    }));
   }
-
-  const saldoVirtual = totalSettled - totalWithdrawn;
 
   return (
     <div>
       <h1>Pesanan Online</h1>
-      
+
       <TabNavigation activeTab={activeTab} />
 
       {activeTab === "logistik" && (
@@ -76,7 +114,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
       {activeTab === "terbayar" && (
         <>
-          <SaldoCard saldoVirtual={saldoVirtual} totalWithdrawn={totalWithdrawn} />
+          <SaldoCard channels={channels} />
           <SettledTable settlements={settlements} />
         </>
       )}

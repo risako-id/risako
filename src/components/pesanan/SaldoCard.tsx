@@ -24,7 +24,7 @@ export default function SaldoCard({ channels }: { channels: Channel[] }) {
           <p style={{ margin: '0 0 10px 0', fontWeight: 'bold', color: '#333' }}>
             🛒 {c.store_name}
           </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
             <div style={{ background: '#fff3e0', borderLeft: '4px solid #ef6c00', padding: '12px', borderRadius: '6px' }}>
               <p style={{ margin: 0, color: '#666', fontSize: '0.85rem' }}>Menunggu Settlement</p>
               <h3 style={{ margin: '5px 0 0 0', color: '#ef6c00' }}>Rp {c.unsettled.toLocaleString('id-ID')}</h3>
@@ -34,7 +34,7 @@ export default function SaldoCard({ channels }: { channels: Channel[] }) {
               <h3 style={{ margin: '5px 0 0 0', color: '#2e7d32' }}>Rp {c.saldo_virtual.toLocaleString('id-ID')}</h3>
             </div>
             <div style={{ background: '#e3f2fd', borderLeft: '4px solid #1565c0', padding: '12px', borderRadius: '6px' }}>
-              <p style={{ margin: 0, color: '#666', fontSize: '0.85rem' }}>Sudah di Bank</p>
+              <p style={{ margin: 0, color: '#666', fontSize: '0.85rem' }}>Total Ditarik ke Bank</p>
               <h3 style={{ margin: '5px 0 0 0', color: '#1565c0' }}>Rp {c.withdrawn.toLocaleString('id-ID')}</h3>
             </div>
           </div>

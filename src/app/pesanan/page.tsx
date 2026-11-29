@@ -15,6 +15,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const resolvedSearchParams = await searchParams;
   const activeTab = (resolvedSearchParams.tab as string) || "logistik";
 
+  // Filter Logistik
   const statusFilter = (resolvedSearchParams.status as string) || "";
   const startDate = (resolvedSearchParams.startDate as string) || "";
   const endDate = (resolvedSearchParams.endDate as string) || "";
@@ -24,6 +25,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
   let settlements: any[] = [];
   let channels: any[] = [];
 
+  // --- FETCHING DATA BERDASARKAN TAB ---
   if (activeTab === "logistik") {
     const allowedStatuses = ['AWAITING_COLLECTION', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'RETURNED', 'CANCELLED'];
 
@@ -39,38 +41,41 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
     orders = data || [];
-  } 
+  }
   else if (activeTab === "terbayar") {
-    // 1. Ambil stores
+    // 1. Ambil stores sebagai acuan channel
     const { data: stores } = await supabaseServer.from("stores").select("id, name");
-    
-    // 2. Ambil settlements yang SETTLED (filter status)
-    const { data: settlementsData } = await supabaseServer
-      .from("settlements")
-      .select(`id, net_amount, settled_at, store_id, status, orders (external_order_id)`)
-      .eq('status', 'SETTLED')  // ✅ FILTER
-      .order("settled_at", { ascending: false });
-    settlements = settlementsData || [];
 
-    // 3. Ambil settlements UNSETTLED (untuk hitung nominal menunggu)
-    const { data: unsettledSettlements } = await supabaseServer
+    // 2. Ambil SEMUA settlements (untuk tabel + hitungan kartu)
+    const { data: settlementsData, error: settlementsError } = await supabaseServer
       .from("settlements")
-      .select(`store_id, net_amount`)
-      .eq('status', 'UNSETTLED');
+      .select(`id, net_amount, settled_at, store_id, shop_id, status, external_settlement_id, orders (external_order_id, stores (name))`)
+      .order("settled_at", { ascending: false, nullsFirst: false });
 
-    // 4. Ambil withdrawals (COMPLETED dan PENDING terpisah)
-    const { data: withdrawals } = await supabaseServer.from("withdrawals").select("amount, store_id, status");
+    if (settlementsError) console.error("settlements fetch error:", settlementsError.message);
+    const allSettlements = settlementsData || [];
+    settlements = allSettlements; // Tabel menampilkan semua status
+
+    // 3. Pisahkan per status untuk hitungan kartu
+    const settledRows = allSettlements.filter(s => s.status === 'SETTLED');
+    const unsettledRows = allSettlements.filter(s => s.status === 'UNSETTLED');
+
+    // 4. Ambil withdrawals (COMPLETED dan PENDING dipisah)
+    const { data: withdrawals, error: withdrawalsError } = await supabaseServer
+      .from("withdrawals")
+      .select("amount, store_id, status");
+
+    if (withdrawalsError) console.error("withdrawals fetch error:", withdrawalsError.message);
 
     // 5. Gabungkan per toko
     channels = (stores || []).map(store => {
-      const storeSettlements = settlements.filter(s => s.store_id === store.id);
-      const storeUnsettled = (unsettledSettlements || []).filter(s => s.store_id === store.id);
-      
+      const storeSettlements = settledRows.filter(s => s.store_id === store.id);
+      const storeUnsettled = unsettledRows.filter(s => s.store_id === store.id);
+
       const storeWithdrawals = (withdrawals || []).filter(w => w.store_id === store.id);
       const completedWithdrawals = storeWithdrawals.filter(w => w.status === 'COMPLETED');
       const pendingWithdrawals = storeWithdrawals.filter(w => w.status === 'PENDING');
-      
-      // ✅ FIX: Hitung NOMINAL, bukan count
+
       const unsettled = storeUnsettled.reduce((sum, s) => sum + Number(s.net_amount), 0);
       const settled_amount = storeSettlements.reduce((sum, s) => sum + Number(s.net_amount), 0);
       const withdrawn = completedWithdrawals.reduce((sum, w) => sum + Number(w.amount), 0);
@@ -80,19 +85,19 @@ export default async function PesananPage({ searchParams }: PageProps) {
       return {
         store_id: store.id,
         store_name: store.name,
-        unsettled,           // ✅ NOMINAL, bukan count
+        unsettled,
         settled_amount,
         withdrawn,
-        pending_withdrawal,  // ✅ Tambah pending
-        saldo_virtual
+        pending_withdrawal,
+        saldo_virtual,
       };
-    }).filter(c => c.settled_amount > 0 || c.withdrawn > 0 || c.unsettled > 0);
+    }).filter(c => c.settled_amount > 0 || c.withdrawn > 0 || c.unsettled > 0); // Sembunyikan toko tanpa aktivitas
   }
 
   return (
     <div>
       <h1>Pesanan Online</h1>
-      
+
       <TabNavigation activeTab={activeTab} />
 
       {activeTab === "logistik" && (

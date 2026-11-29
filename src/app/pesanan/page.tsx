@@ -11,20 +11,11 @@ interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
-export interface ChannelSummary {
-  shop_id: string;
-  store_name: string;
-  unsettled: number;
-  settled: number;
-  saldo_tiktok: number;
-  withdrawn: number;
-  pending_withdrawal: number;
-}
-
 export default async function PesananPage({ searchParams }: PageProps) {
   const resolvedSearchParams = await searchParams;
   const activeTab = (resolvedSearchParams.tab as string) || "logistik";
 
+  // Filter Logistik
   const statusFilter = (resolvedSearchParams.status as string) || "";
   const startDate = (resolvedSearchParams.startDate as string) || "";
   const endDate = (resolvedSearchParams.endDate as string) || "";
@@ -32,8 +23,9 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
   let orders: any[] = [];
   let settlements: any[] = [];
-  let channels: ChannelSummary[] = [];
+  let channels: any[] = [];
 
+  // --- FETCHING DATA BERDASARKAN TAB ---
   if (activeTab === "logistik") {
     const allowedStatuses = ['AWAITING_COLLECTION', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'RETURNED', 'CANCELLED'];
 
@@ -49,60 +41,55 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
     orders = data || [];
-  }
+  } 
   else if (activeTab === "terbayar") {
-    // 1. Settlements + status + shop_id + nama toko
-    const { data } = await supabaseServer
+    // 1. Ambil data stores sebagai acuan channel
+    const { data: stores } = await supabaseServer.from("stores").select("id, name");
+    
+    // 2. Ambil data settlements
+    const { data: settlementsData } = await supabaseServer
       .from("settlements")
-      .select(`id, shop_id, status, net_amount, settled_at, external_settlement_id, orders (external_order_id), stores (name)`)
-      .order("settled_at", { ascending: false, nullsFirst: false });
+      .select(`id, net_amount, settled_at, store_id, orders (external_order_id)`)
+      .order("settled_at", { ascending: false });
+    settlements = settlementsData || [];
 
-    settlements = data || [];
+    // 3. Ambil data withdrawals
+    const { data: withdrawals } = await supabaseServer.from("withdrawals").select("amount, store_id");
 
-    // 2. Withdrawals + status + shop_id
-    const { data: withdrawals } = await supabaseServer
-      .from("withdrawals")
-      .select("shop_id, status, amount");
+    // 4. Ambil pesanan COMPLETED yang BELUM ada di settlements (Untuk menghitung UNSETTLED)
+    const settledOrderIds = new Set(settlements.map(s => s.orders?.external_order_id).filter(Boolean));
+    const { data: completedOrders } = await supabaseServer
+      .from("orders")
+      .select("store_id, external_order_id, total_amount")
+      .eq("status", "COMPLETED");
+      
+    const unsettledOrders = (completedOrders || []).filter(o => !settledOrderIds.has(o.external_order_id));
 
-    // 3. Group per channel (shop_id)
-    const channelMap = new Map<string, ChannelSummary>();
+    // 5. Gabungkan semua data per Toko (store_id)
+    channels = (stores || []).map(store => {
+      const storeSettlements = settlements.filter(s => s.store_id === store.id);
+      const storeWithdrawals = (withdrawals || []).filter(w => w.store_id === store.id);
+      
+      const unsettledCount = unsettledOrders.filter(o => o.store_id === store.id).length;
+      const totalSettled = storeSettlements.reduce((sum, s) => sum + Number(s.net_amount), 0);
+      const totalWithdrawn = storeWithdrawals.reduce((sum, w) => sum + Number(w.amount), 0);
+      const saldoVirtual = totalSettled - totalWithdrawn;
 
-    for (const s of settlements) {
-      const key = s.shop_id || "unknown";
-      if (!channelMap.has(key)) {
-        channelMap.set(key, {
-          shop_id: key,
-          store_name: (s.stores as any)?.name || "Toko",
-          unsettled: 0,
-          settled: 0,
-          saldo_tiktok: 0,
-          withdrawn: 0,
-          pending_withdrawal: 0,
-        });
-      }
-      const c = channelMap.get(key)!;
-      if (s.status === "SETTLED") c.settled += Number(s.net_amount);
-      if (s.status === "UNSETTLED") c.unsettled += Number(s.net_amount);
-    }
-
-    for (const w of withdrawals || []) {
-      const key = w.shop_id || "unknown";
-      const c = channelMap.get(key);
-      if (!c) continue; // channel belum punya settlement -> lewati
-      if (w.status === "COMPLETED") c.withdrawn += Number(w.amount);
-      if (w.status === "PENDING") c.pending_withdrawal += Number(w.amount);
-    }
-
-    channels = [...channelMap.values()].map(c => ({
-      ...c,
-      saldo_tiktok: c.settled - c.withdrawn,
-    }));
+      return {
+        store_id: store.id,
+        store_name: store.name,
+        unsettled: unsettledCount,
+        settled_amount: totalSettled,
+        withdrawn: totalWithdrawn,
+        saldo_virtual: saldoVirtual
+      };
+    }).filter(c => c.settled_amount > 0 || c.withdrawn > 0 || c.unsettled > 0); // Sembunyikan toko yang tidak ada aktivitas
   }
 
   return (
     <div>
       <h1>Pesanan Online</h1>
-
+      
       <TabNavigation activeTab={activeTab} />
 
       {activeTab === "logistik" && (

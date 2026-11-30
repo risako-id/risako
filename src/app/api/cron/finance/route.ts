@@ -138,7 +138,11 @@ export async function GET(request: Request) {
             }, { onConflict: 'external_settlement_id' });
 
             if (upsertError) { hasShopError = true; console.error(`Upsert ${extOrderId}:`, upsertError.message); }
-            else settledOrderIds.add(extOrderId);
+            else {
+              settledOrderIds.add(extOrderId);
+              // FIX: Hapus baris estimasi UNSETTLED milik order ini (sudah naik kelas jadi SETTLED)
+              await supabase.from('settlements').delete().eq('external_settlement_id', `unsettled-${extOrderId}`);
+            }
             processed++;
           }
         } catch (stmtErr: any) { hasShopError = true; console.error(`Statement ${stmt.statement_id}:`, stmtErr.message); }
@@ -204,7 +208,7 @@ export async function GET(request: Request) {
       }
 
       // ============================================================
-      // BAGIAN 3: WITHDRAWALS (Get Payments) — BARU
+      // BAGIAN 3: WITHDRAWALS (Get Payments)
       // ============================================================
       try {
         const payments = await fetchAllPages(

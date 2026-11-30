@@ -72,7 +72,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
     }
     for (const s of allSettlements) {
       if (s.shop_id && !channelKeys.has(s.shop_id)) {
-        channelKeys.set(s.shop_id, { store_name: (s.stores as any)?.name || "Toko" });
+        channelKeys.set(s.shop_id, { store_name: (s.orders as any)?.stores?.name || "Toko" });
       }
     }
     for (const w of withdrawals || []) {

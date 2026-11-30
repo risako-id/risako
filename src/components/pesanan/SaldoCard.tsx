@@ -26,8 +26,15 @@ export default function SaldoCard({ channels }: { channels: Channel[] }) {
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
             <div style={{ background: '#fff3e0', borderLeft: '4px solid #ef6c00', padding: '12px', borderRadius: '6px' }}>
-              <p style={{ margin: 0, color: '#666', fontSize: '0.85rem' }}>Menunggu Settlement</p>
-              <h3 style={{ margin: '5px 0 0 0', color: '#ef6c00' }}>Rp {c.unsettled.toLocaleString('id-ID')}</h3>
+              <p style={{ margin: 0, color: '#666', fontSize: '0.85rem' }}>
+                Menunggu Settlement*
+              </p>
+              <h3 style={{ margin: '5px 0 0 0', color: '#ef6c00' }}>
+                Rp {c.unsettled.toLocaleString('id-ID')}
+              </h3>
+              <p style={{ margin: '5px 0 0 0', color: '#999', fontSize: '0.75rem', fontStyle: 'italic' }}>
+                *Estimasi, dapat berubah
+              </p>
             </div>
             <div style={{ background: '#e8f5e9', borderLeft: '4px solid #2e7d32', padding: '12px', borderRadius: '6px' }}>
               <p style={{ margin: 0, color: '#666', fontSize: '0.85rem' }}>Saldo TikTok (Belum Ditarik)</p>

@@ -16,7 +16,7 @@ interface Total {
   saldo_virtual: number;
 }
 
-// Komponen kecil: 3 ember yang dipakai ulang oleh kartu total & kartu channel
+// 3 ember yang dipakai ulang oleh kartu total & kartu channel
 function EmberGrid({ unsettled, saldo, withdrawn }: { unsettled: number; saldo: number; withdrawn: number }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>

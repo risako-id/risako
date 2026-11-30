@@ -24,6 +24,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
   let orders: any[] = [];
   let settlements: any[] = [];
   let channels: any[] = [];
+  let total: any = null;
 
   // --- FETCHING DATA BERDASARKAN TAB ---
   if (activeTab === "logistik") {
@@ -43,10 +44,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
     orders = data || [];
   }
   else if (activeTab === "terbayar") {
-    // 1. Ambil stores sebagai acuan channel
-    const { data: stores } = await supabaseServer.from("stores").select("id, name");
-
-    // 2. Ambil SEMUA settlements (untuk tabel + hitungan kartu)
+    // 1. Semua settlements (untuk tabel + hitungan)
     const { data: settlementsData, error: settlementsError } = await supabaseServer
       .from("settlements")
       .select(`id, net_amount, settled_at, store_id, shop_id, status, external_settlement_id, orders (external_order_id, stores (name))`)
@@ -54,44 +52,65 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
     if (settlementsError) console.error("settlements fetch error:", settlementsError.message);
     const allSettlements = settlementsData || [];
-    settlements = allSettlements; // Tabel menampilkan semua status
+    settlements = allSettlements;
 
-    // 3. Pisahkan per status untuk hitungan kartu
-    const settledRows = allSettlements.filter(s => s.status === 'SETTLED');
-    const unsettledRows = allSettlements.filter(s => s.status === 'UNSETTLED');
-
-    // 4. Ambil withdrawals (COMPLETED dan PENDING dipisah)
+    // 2. Semua withdrawals
     const { data: withdrawals, error: withdrawalsError } = await supabaseServer
       .from("withdrawals")
-      .select("amount, store_id, status");
+      .select("amount, store_id, shop_id, status");
 
     if (withdrawalsError) console.error("withdrawals fetch error:", withdrawalsError.message);
 
-    // 5. Gabungkan per toko
-    channels = (stores || []).map(store => {
-      const storeSettlements = settledRows.filter(s => s.store_id === store.id);
-      const storeUnsettled = unsettledRows.filter(s => s.store_id === store.id);
+    // 3. Daftar channel terhubung (dari tiktok_tokens + cadangan dari data keuangan)
+    const { data: tokens } = await supabaseServer
+      .from("tiktok_tokens")
+      .select("shop_id, store_id, stores (name)");
 
-      const storeWithdrawals = (withdrawals || []).filter(w => w.store_id === store.id);
-      const completedWithdrawals = storeWithdrawals.filter(w => w.status === 'COMPLETED');
-      const pendingWithdrawals = storeWithdrawals.filter(w => w.status === 'PENDING');
+    const channelKeys = new Map<string, { store_name: string }>();
+    for (const t of tokens || []) {
+      if (t.shop_id) channelKeys.set(t.shop_id, { store_name: (t.stores as any)?.name || "Toko" });
+    }
+    for (const s of allSettlements) {
+      if (s.shop_id && !channelKeys.has(s.shop_id)) {
+        channelKeys.set(s.shop_id, { store_name: (s.stores as any)?.name || "Toko" });
+      }
+    }
+    for (const w of withdrawals || []) {
+      if (w.shop_id && !channelKeys.has(w.shop_id)) {
+        channelKeys.set(w.shop_id, { store_name: "Toko" });
+      }
+    }
 
-      const unsettled = storeUnsettled.reduce((sum, s) => sum + Number(s.net_amount), 0);
-      const settled_amount = storeSettlements.reduce((sum, s) => sum + Number(s.net_amount), 0);
-      const withdrawn = completedWithdrawals.reduce((sum, w) => sum + Number(w.amount), 0);
-      const pending_withdrawal = pendingWithdrawals.reduce((sum, w) => sum + Number(w.amount), 0);
-      const saldo_virtual = settled_amount - withdrawn;
+    // 4. Hitung per channel (group by shop_id)
+    channels = [...channelKeys.entries()].map(([shop_id, meta]) => {
+      const settledRows = allSettlements.filter(s => s.shop_id === shop_id && s.status === 'SETTLED');
+      const unsettledRows = allSettlements.filter(s => s.shop_id === shop_id && s.status === 'UNSETTLED');
+      const wRows = (withdrawals || []).filter(w => w.shop_id === shop_id);
+
+      const unsettled = unsettledRows.reduce((sum, s) => sum + Number(s.net_amount), 0);
+      const settled_amount = settledRows.reduce((sum, s) => sum + Number(s.net_amount), 0);
+      const withdrawn = wRows.filter(w => w.status === 'COMPLETED').reduce((sum, w) => sum + Number(w.amount), 0);
+      const pending_withdrawal = wRows.filter(w => w.status === 'PENDING').reduce((sum, w) => sum + Number(w.amount), 0);
 
       return {
-        store_id: store.id,
-        store_name: store.name,
+        shop_id,
+        store_name: meta.store_name,
         unsettled,
         settled_amount,
         withdrawn,
         pending_withdrawal,
-        saldo_virtual,
+        saldo_virtual: settled_amount - withdrawn,
       };
-    }).filter(c => c.settled_amount > 0 || c.withdrawn > 0 || c.unsettled > 0); // Sembunyikan toko tanpa aktivitas
+    });
+
+    // 5. Total semua channel
+    total = channels.reduce((acc, c) => ({
+      unsettled: acc.unsettled + c.unsettled,
+      settled_amount: acc.settled_amount + c.settled_amount,
+      withdrawn: acc.withdrawn + c.withdrawn,
+      pending_withdrawal: acc.pending_withdrawal + c.pending_withdrawal,
+      saldo_virtual: acc.saldo_virtual + c.saldo_virtual,
+    }), { unsettled: 0, settled_amount: 0, withdrawn: 0, pending_withdrawal: 0, saldo_virtual: 0 });
   }
 
   return (
@@ -109,7 +128,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
       {activeTab === "terbayar" && (
         <>
-          <SaldoCard channels={channels} />
+          <SaldoCard total={total} channels={channels} />
           <SettledTable settlements={settlements} />
         </>
       )}

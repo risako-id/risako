@@ -58,20 +58,20 @@ export async function GET(request: Request) {
   const { data: tokens } = await supabase.from('tiktok_tokens').select('*').not('store_id', 'is', null).not('shop_cipher', 'is', null);
   if (!tokens || tokens.length === 0) return NextResponse.json({ message: 'No active tokens found' });
 
-  // FIX #3: Rentang dinamis
+  // Rentang dinamis: mulai dari sync sukses terakhir (buffer 24 jam), fallback 30 hari
   const now = Math.floor(Date.now() / 1000);
-  const { data: lastLog } = await supabase.from('finance_sync_logs').select('started_at').in('status', ['success', 'partial']).order('started_at', { ascending: false }).limit(1);
+  const { data: lastLog } = await supabase.from('finance_sync_logs').select('created_at').in('status', ['success', 'partial']).order('created_at', { ascending: false }).limit(1);
   let since = now - 30 * 24 * 3600;
-  if (lastLog && lastLog[0]?.started_at) {
-    const t = Math.floor(new Date(lastLog[0].started_at).getTime() / 1000) - 24 * 3600;
+  if (lastLog && lastLog[0]?.created_at) {
+    const t = Math.floor(new Date(lastLog[0].created_at).getTime() / 1000) - 24 * 3600;
     since = Math.max(t, now - 90 * 24 * 3600);
   }
 
-  // FIX N+1: Pre-fetch Orders ke dalam Map (Hanya 1x Query)
+  // Pre-fetch Orders ke dalam Map (hindari N+1)
   const { data: allOrders } = await supabase.from('orders').select('id, external_order_id').gte('created_at', new Date(since * 1000).toISOString());
-  const orderMap = new Map(allOrders?.map(o => [o.external_order_id, o.id]));
+  const orderMap = new Map(allOrders?.map(o => [o.external_order_id, o.id]) || []);
 
-  let grandProcessed = 0, grandSettled = 0, hasError = false;
+  let grandProcessed = 0, grandSettled = 0, grandUnsettled = 0, hasError = false;
   const logIds: string[] = [];
 
   for (const token of tokens) {
@@ -84,22 +84,34 @@ export async function GET(request: Request) {
 
     let processed = 0, hasShopError = false;
     const settledOrderIds = new Set<string>();
+    const unsettledOrderIds = new Set<string>();
     let shopErrorMsg: string | null = null;
 
     try {
       const tokenData = await getValidTikTokToken(supabase, token.shop_id, appKey, appSecret);
       if (!tokenData?.access_token || !tokenData?.shop_cipher) throw new Error('Token tidak valid');
 
-      const base = { app_key: appKey, shop_cipher: tokenData.shop_cipher, sort_field: 'statement_time' };
-      const statements = await fetchAllPages('/finance/202309/statements', { ...base, statement_time_ge: since.toString(), statement_time_lt: now.toString() }, tokenData.access_token, appSecret, 'statements', '50');
+      const base = { app_key: appKey, shop_cipher: tokenData.shop_cipher };
+
+      // ============================================================
+      // BAGIAN 1: SETTLED (Statements + Transactions)
+      // ============================================================
+      const statements = await fetchAllPages(
+        '/finance/202309/statements',
+        { ...base, sort_field: 'statement_time', statement_time_ge: since.toString(), statement_time_lt: now.toString() },
+        tokenData.access_token, appSecret, 'statements', '50'
+      );
 
       for (const stmt of statements) {
         try {
-          const txs = await fetchAllPages(`/finance/202309/statements/${stmt.statement_id}/transactions`, { ...base }, tokenData.access_token, appSecret, 'statement_transactions', '100');
+          const txs = await fetchAllPages(
+            `/finance/202309/statements/${stmt.statement_id}/transactions`,
+            { ...base },
+            tokenData.access_token, appSecret, 'statement_transactions', '100'
+          );
 
-          // FIX BUG KRITIS: Grouping transaksi per order_id agar tidak saling menimpa
+          // Grouping transaksi per order_id
           const orderTxMap = new Map<string, { gross: number, fee: number, net: number, settle_time: number }>();
-          
           for (const tx of txs) {
             if (!tx.order_id) continue;
             const existing = orderTxMap.get(tx.order_id) || { gross: 0, fee: 0, net: 0, settle_time: stmt.settle_time };
@@ -109,7 +121,7 @@ export async function GET(request: Request) {
             orderTxMap.set(tx.order_id, existing);
           }
 
-          // Simpan hasil grouping ke database
+          // Simpan hasil grouping
           for (const [extOrderId, sums] of orderTxMap.entries()) {
             const internalOrderId = orderMap.get(extOrderId) || null;
 
@@ -132,6 +144,73 @@ export async function GET(request: Request) {
           }
         } catch (stmtErr: any) { hasShopError = true; console.error(`Statement ${stmt.statement_id}:`, stmtErr.message); }
       }
+
+      // ============================================================
+      // BAGIAN 2: UNSETTLED (Get Unsettled Transactions)
+      // ============================================================
+      try {
+        const unsettledTxs = await fetchAllPages(
+          '/finance/202507/orders/unsettled',
+          {
+            ...base,
+            sort_field: 'order_create_time',
+            sort_order: 'DESC',
+            search_time_ge: since.toString(),
+            search_time_lt: now.toString(),
+          },
+          tokenData.access_token, appSecret, 'transactions', '100'
+        );
+
+        for (const tx of unsettledTxs) {
+          if (!tx.order_id) continue;
+
+          // Cek apakah order ini sudah SETTLED (jangan timpa)
+          const internalOrderId = orderMap.get(tx.order_id) || null;
+          if (internalOrderId) {
+            const { data: alreadySettled } = await supabase
+              .from('settlements')
+              .select('id')
+              .eq('order_id', internalOrderId)
+              .eq('status', 'SETTLED')
+              .limit(1);
+            if (alreadySettled && alreadySettled.length > 0) continue;
+          }
+
+          // Estimasi net amount (coba beberapa kemungkinan nama field)
+          const estimatedNet = parseFloat(
+            tx.estimated_settlement_amount ??
+            tx.estimated_net_amount ??
+            tx.settlement_amount ??
+            '0'
+          );
+
+          const { error: upsertError } = await supabase.from('settlements').upsert({
+            external_settlement_id: `unsettled-${tx.order_id}`,
+            order_id: internalOrderId,
+            store_id: token.store_id,
+            platform_id: platformData.id,
+            shop_id: token.shop_id,
+            gross_amount: estimatedNet,
+            platform_fee: 0,
+            net_amount: estimatedNet,
+            status: 'UNSETTLED',
+            settled_at: null,
+          }, { onConflict: 'external_settlement_id' });
+
+          if (upsertError) {
+            hasShopError = true;
+            console.error(`Upsert unsettled ${tx.order_id}:`, upsertError.message);
+          } else {
+            unsettledOrderIds.add(tx.order_id);
+            processed++;
+          }
+        }
+      } catch (unsettledErr: any) {
+        hasShopError = true;
+        console.error(`Unsettled fetch error:`, unsettledErr.message);
+        if (!shopErrorMsg) shopErrorMsg = unsettledErr.message;
+      }
+
     } catch (shopErr: any) {
       hasShopError = true;
       shopErrorMsg = shopErr.message;
@@ -150,8 +229,17 @@ export async function GET(request: Request) {
 
     grandProcessed += processed;
     grandSettled += settledOrderIds.size;
+    grandUnsettled += unsettledOrderIds.size;
     if (hasShopError) hasError = true;
   }
 
-  return NextResponse.json({ success: !hasError, processed: grandProcessed, settled: grandSettled, hasError, logIds, since });
+  return NextResponse.json({
+    success: !hasError,
+    processed: grandProcessed,
+    settled: grandSettled,
+    unsettled: grandUnsettled,
+    hasError,
+    logIds,
+    since,
+  });
 }

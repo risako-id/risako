@@ -58,7 +58,7 @@ export async function GET(request: Request) {
   const { data: tokens } = await supabase.from('tiktok_tokens').select('*').not('store_id', 'is', null).not('shop_cipher', 'is', null);
   if (!tokens || tokens.length === 0) return NextResponse.json({ message: 'No active tokens found' });
 
-  // Rentang dinamis: mulai dari sync sukses terakhir (buffer 24 jam), fallback 30 hari
+  // Rentang dinamis: sejak sync sukses terakhir (buffer 24 jam), fallback 30 hari
   const now = Math.floor(Date.now() / 1000);
   const { data: lastLog } = await supabase.from('finance_sync_logs').select('created_at').in('status', ['success', 'partial']).order('created_at', { ascending: false }).limit(1);
   let since = now - 30 * 24 * 3600;
@@ -67,11 +67,12 @@ export async function GET(request: Request) {
     since = Math.max(t, now - 90 * 24 * 3600);
   }
 
-  // Pre-fetch Orders ke dalam Map (hindari N+1)
+  // Pre-fetch Orders ke Map (hindari N+1)
   const { data: allOrders } = await supabase.from('orders').select('id, external_order_id').gte('created_at', new Date(since * 1000).toISOString());
   const orderMap = new Map(allOrders?.map(o => [o.external_order_id, o.id]) || []);
 
-  let grandProcessed = 0, grandSettled = 0, grandUnsettled = 0, hasError = false;
+  let grandProcessed = 0, grandSettled = 0, grandUnsettled = 0, grandWithdrawals = 0, hasError = false;
+  let samplePayment: any = null;
   const logIds: string[] = [];
 
   for (const token of tokens) {
@@ -110,7 +111,6 @@ export async function GET(request: Request) {
             tokenData.access_token, appSecret, 'statement_transactions', '100'
           );
 
-          // Grouping transaksi per order_id
           const orderTxMap = new Map<string, { gross: number, fee: number, net: number, settle_time: number }>();
           for (const tx of txs) {
             if (!tx.order_id) continue;
@@ -121,7 +121,6 @@ export async function GET(request: Request) {
             orderTxMap.set(tx.order_id, existing);
           }
 
-          // Simpan hasil grouping
           for (const [extOrderId, sums] of orderTxMap.entries()) {
             const internalOrderId = orderMap.get(extOrderId) || null;
 
@@ -164,7 +163,6 @@ export async function GET(request: Request) {
         for (const tx of unsettledTxs) {
           if (!tx.order_id) continue;
 
-          // Cek apakah order ini sudah SETTLED (jangan timpa)
           const internalOrderId = orderMap.get(tx.order_id) || null;
           if (internalOrderId) {
             const { data: alreadySettled } = await supabase
@@ -176,7 +174,6 @@ export async function GET(request: Request) {
             if (alreadySettled && alreadySettled.length > 0) continue;
           }
 
-          // Estimasi net amount (coba beberapa kemungkinan nama field)
           const estimatedNet = parseFloat(
             tx.estimated_settlement_amount ??
             tx.estimated_net_amount ??
@@ -197,18 +194,65 @@ export async function GET(request: Request) {
             settled_at: null,
           }, { onConflict: 'external_settlement_id' });
 
-          if (upsertError) {
-            hasShopError = true;
-            console.error(`Upsert unsettled ${tx.order_id}:`, upsertError.message);
-          } else {
-            unsettledOrderIds.add(tx.order_id);
-            processed++;
-          }
+          if (upsertError) { hasShopError = true; console.error(`Upsert unsettled ${tx.order_id}:`, upsertError.message); }
+          else { unsettledOrderIds.add(tx.order_id); processed++; }
         }
       } catch (unsettledErr: any) {
         hasShopError = true;
         console.error(`Unsettled fetch error:`, unsettledErr.message);
         if (!shopErrorMsg) shopErrorMsg = unsettledErr.message;
+      }
+
+      // ============================================================
+      // BAGIAN 3: WITHDRAWALS (Get Payments) — BARU
+      // ============================================================
+      try {
+        const payments = await fetchAllPages(
+          '/finance/202605/payments',
+          {
+            ...base,
+            sort_field: 'create_time',
+            sort_order: 'DESC',
+            create_time_ge: since.toString(),
+            create_time_lt: now.toString(),
+          },
+          tokenData.access_token, appSecret, 'payments', '50'
+        );
+
+        for (const p of payments) {
+          if (!samplePayment) samplePayment = p; // sampel untuk kunci nama field nanti
+
+          const extId = p.payment_id ?? p.id;
+          if (!extId) continue;
+
+          const rawStatus = String(p.status ?? '').toUpperCase();
+          let status: string | null = null;
+          if (rawStatus === 'SUCCESS' || rawStatus === 'COMPLETED' || rawStatus === 'SETTLED') status = 'COMPLETED';
+          else if (rawStatus === 'PROCESSING' || rawStatus === 'PENDING' || rawStatus === 'IN_PROCESS') status = 'PENDING';
+          if (!status) {
+            console.error(`Payment ${extId} status tidak dikenal: ${p.status}`);
+            continue;
+          }
+
+          const amount = parseFloat(p.amount ?? p.payment_amount ?? p.withdraw_amount ?? '0');
+          const createdAt = p.create_time ? new Date(Number(p.create_time) * 1000).toISOString() : new Date().toISOString();
+
+          const { error: wdError } = await supabase.from('withdrawals').upsert({
+            external_withdrawal_id: String(extId),
+            store_id: token.store_id,
+            shop_id: token.shop_id,
+            amount,
+            status,
+            created_at: createdAt,
+          }, { onConflict: 'external_withdrawal_id' });
+
+          if (wdError) { hasShopError = true; console.error(`Upsert payment ${extId}:`, wdError.message); }
+          else { grandWithdrawals++; processed++; }
+        }
+      } catch (payErr: any) {
+        hasShopError = true;
+        console.error(`Payments fetch error:`, payErr.message);
+        if (!shopErrorMsg) shopErrorMsg = payErr.message;
       }
 
     } catch (shopErr: any) {
@@ -238,8 +282,10 @@ export async function GET(request: Request) {
     processed: grandProcessed,
     settled: grandSettled,
     unsettled: grandUnsettled,
+    withdrawals: grandWithdrawals,
     hasError,
     logIds,
     since,
+    samplePayment,
   });
 }

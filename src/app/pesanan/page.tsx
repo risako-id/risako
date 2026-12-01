@@ -20,34 +20,47 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const startDate = (resolvedSearchParams.startDate as string) || "";
   const endDate = (resolvedSearchParams.endDate as string) || "";
   const searchId = (resolvedSearchParams.searchId as string) || "";
+  const channelFilter = (resolvedSearchParams.channel as string) || "";
 
   let orders: any[] = [];
   let settlements: any[] = [];
   let channels: any[] = [];
+  let channelOptions: any[] = [];
   let total: any = null;
 
   // --- FETCHING DATA BERDASARKAN TAB ---
   if (activeTab === "logistik") {
     const allowedStatuses = ['AWAITING_COLLECTION', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'RETURNED', 'CANCELLED'];
 
+    // Ambil daftar channel untuk dropdown filter
+    const { data: tokens } = await supabaseServer
+      .from("tiktok_tokens")
+      .select("shop_id, store_id, stores (name)");
+
+    channelOptions = (tokens || []).map(t => ({
+      shop_id: t.shop_id,
+      label: `TikTok ••••${String(t.shop_id).slice(-4)}`,
+    }));
+
     let query = supabaseServer
       .from("orders")
-      .select(`id, external_order_id, status, created_at, total_amount, stores (name), order_items (quantity, skus (sku_code, products(name)))`)
+      .select(`id, external_order_id, status, created_at, total_amount, store_id, shop_id, platforms (name), stores (name), order_items (quantity, skus (sku_code, products(name)))`)
       .in('status', allowedStatuses);
 
     if (statusFilter) query = query.eq('status', statusFilter);
     if (startDate) query = query.gte('created_at', `${startDate}T00:00:00Z`);
     if (endDate) query = query.lte('created_at', `${endDate}T23:59:59Z`);
     if (searchId) query = query.ilike('external_order_id', `%${searchId}%`);
+    if (channelFilter) query = query.eq('shop_id', channelFilter); // Filter channel
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
     orders = data || [];
   }
   else if (activeTab === "terbayar") {
-    // 1. Semua settlements (untuk tabel + hitungan)
+    // 1. Semua settlements
     const { data: settlementsData, error: settlementsError } = await supabaseServer
       .from("settlements")
-      .select(`id, net_amount, settled_at, store_id, shop_id, status, external_settlement_id, orders (external_order_id, stores (name))`)
+      .select(`id, net_amount, settled_at, store_id, shop_id, platform_id, status, external_settlement_id, orders (external_order_id, stores (name)), platforms (name)`)
       .order("settled_at", { ascending: false, nullsFirst: false });
 
     if (settlementsError) console.error("settlements fetch error:", settlementsError.message);
@@ -61,7 +74,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
     if (withdrawalsError) console.error("withdrawals fetch error:", withdrawalsError.message);
 
-    // 3. Daftar channel terhubung (dari tiktok_tokens + cadangan dari data keuangan)
+    // 3. Daftar channel
     const { data: tokens } = await supabaseServer
       .from("tiktok_tokens")
       .select("shop_id, store_id, stores (name)");
@@ -81,7 +94,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
       }
     }
 
-    // 4. Hitung per channel (group by shop_id)
+    // 4. Hitung per channel
     channels = [...channelKeys.entries()].map(([shop_id, meta]) => {
       const settledRows = allSettlements.filter(s => s.shop_id === shop_id && s.status === 'SETTLED');
       const unsettledRows = allSettlements.filter(s => s.shop_id === shop_id && s.status === 'UNSETTLED');
@@ -103,7 +116,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
       };
     });
 
-    // 5. Total semua channel
+    // 5. Total
     total = channels.reduce((acc, c) => ({
       unsettled: acc.unsettled + c.unsettled,
       settled_amount: acc.settled_amount + c.settled_amount,
@@ -121,7 +134,14 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
       {activeTab === "logistik" && (
         <>
-          <FilterLogistik searchId={searchId} startDate={startDate} endDate={endDate} statusFilter={statusFilter} />
+          <FilterLogistik 
+            searchId={searchId} 
+            startDate={startDate} 
+            endDate={endDate} 
+            statusFilter={statusFilter}
+            channelFilter={channelFilter}
+            channelOptions={channelOptions}
+          />
           <OrderTable orders={orders} />
         </>
       )}

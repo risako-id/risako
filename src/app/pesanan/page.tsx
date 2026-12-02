@@ -4,6 +4,7 @@ import FilterLogistik from "@/components/pesanan/FilterLogistik";
 import OrderTable from "@/components/pesanan/OrderTable";
 import SaldoCard from "@/components/pesanan/SaldoCard";
 import SettledTable from "@/components/pesanan/SettledTable";
+import ChannelWizard from "@/components/pesanan/ChannelWizard";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,12 @@ interface PageProps {
 export default async function PesananPage({ searchParams }: PageProps) {
   const resolvedSearchParams = await searchParams;
   const activeTab = (resolvedSearchParams.tab as string) || "logistik";
+
+  // Fetch stores untuk wizard
+  const { data: stores } = await supabaseServer
+    .from("stores")
+    .select("id, name")
+    .order("name");
 
   // Filter Logistik
   const statusFilter = (resolvedSearchParams.status as string) || "";
@@ -51,7 +58,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
     if (startDate) query = query.gte('created_at', `${startDate}T00:00:00Z`);
     if (endDate) query = query.lte('created_at', `${endDate}T23:59:59Z`);
     if (searchId) query = query.ilike('external_order_id', `%${searchId}%`);
-    if (channelFilter) query = query.eq('shop_id', channelFilter); // Filter channel
+    if (channelFilter) query = query.eq('shop_id', channelFilter);
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
     orders = data || [];
@@ -128,7 +135,10 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
   return (
     <div>
-      <h1>Pesanan Online</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+        <h1 style={{ margin: 0 }}>Pesanan Online</h1>
+        <ChannelWizard stores={stores || []} />
+      </div>
 
       <TabNavigation activeTab={activeTab} />
 

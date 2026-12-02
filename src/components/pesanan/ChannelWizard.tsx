@@ -14,7 +14,7 @@ interface ChannelWizardProps {
 export default function ChannelWizard({ stores }: ChannelWizardProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [step, setStep] = useState(1);
-  const [platform, setPlatform] = useState<'tiktok' | 'shopee' | null>(null);
+  const [platform, setPlatform] = useState<'tiktok' | 'shopee' | 'lazada' | null>(null);
   const [selectedStore, setSelectedStore] = useState<string>('');
 
   const openWizard = () => {
@@ -49,6 +49,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
           borderRadius: '6px',
           cursor: 'pointer',
           fontWeight: 'bold',
+          fontSize: '14px',
         }}
       >
         + Kelola Channel
@@ -70,6 +71,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
         justifyContent: 'center',
         zIndex: 1000,
       }}
+      onClick={closeWizard}
     >
       <div
         style={{
@@ -79,11 +81,13 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
           maxWidth: '500px',
           width: '90%',
           boxShadow: '0 10px 40px rgba(0,0,0,0.2)',
+          position: 'relative',
         }}
+        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div style={{ marginBottom: '20px', borderBottom: '2px solid #eee', paddingBottom: '15px' }}>
-          <h2 style={{ margin: 0 }}>Hubungkan Channel Marketplace</h2>
+          <h2 style={{ margin: 0, fontSize: '20px', color: '#333' }}>Hubungkan Channel Marketplace</h2>
           <p style={{ margin: '5px 0 0 0', color: '#666', fontSize: '14px' }}>
             Langkah {step} dari 3
           </p>
@@ -92,7 +96,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
         {/* Step 1: Pilih Platform */}
         {step === 1 && (
           <div>
-            <h3 style={{ marginBottom: '15px' }}>Pilih Platform</h3>
+            <h3 style={{ marginBottom: '15px', color: '#333', fontSize: '16px' }}>Pilih Platform</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <button
                 onClick={() => {
@@ -108,6 +112,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                   textAlign: 'left',
                   fontSize: '16px',
                   fontWeight: 'bold',
+                  color: '#000',
                 }}
               >
                 TikTok Shop
@@ -122,10 +127,11 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                   cursor: 'not-allowed',
                   textAlign: 'left',
                   fontSize: '16px',
+                  fontWeight: 'bold',
                   color: '#999',
                 }}
               >
-                Shopee <span style={{ fontSize: '12px', fontStyle: 'italic' }}>(segera)</span>
+                Shopee <span style={{ fontSize: '12px', fontStyle: 'italic', fontWeight: 'normal' }}>(segera)</span>
               </button>
               <button
                 disabled
@@ -137,10 +143,11 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                   cursor: 'not-allowed',
                   textAlign: 'left',
                   fontSize: '16px',
+                  fontWeight: 'bold',
                   color: '#999',
                 }}
               >
-                Lazada <span style={{ fontSize: '12px', fontStyle: 'italic' }}>(segera)</span>
+                Lazada <span style={{ fontSize: '12px', fontStyle: 'italic', fontWeight: 'normal' }}>(segera)</span>
               </button>
             </div>
           </div>
@@ -149,7 +156,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
         {/* Step 2: Pilih Store */}
         {step === 2 && (
           <div>
-            <h3 style={{ marginBottom: '15px' }}>Pilih Toko ERP</h3>
+            <h3 style={{ marginBottom: '15px', color: '#333', fontSize: '16px' }}>Pilih Toko ERP</h3>
             <p style={{ marginBottom: '15px', color: '#666', fontSize: '14px' }}>
               Toko mana yang akan dihubungkan dengan channel TikTok ini?
             </p>
@@ -166,6 +173,8 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                     cursor: 'pointer',
                     textAlign: 'left',
                     fontSize: '15px',
+                    fontWeight: 'bold',
+                    color: '#333',
                   }}
                 >
                   {store.name}
@@ -182,6 +191,8 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                   borderRadius: '6px',
                   backgroundColor: 'white',
                   cursor: 'pointer',
+                  color: '#333',
+                  fontWeight: 'bold',
                 }}
               >
                 Kembali
@@ -209,7 +220,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
         {/* Step 3: Konfirmasi */}
         {step === 3 && (
           <div>
-            <h3 style={{ marginBottom: '15px' }}>Konfirmasi</h3>
+            <h3 style={{ marginBottom: '15px', color: '#333', fontSize: '16px' }}>Konfirmasi</h3>
             <div
               style={{
                 padding: '15px',
@@ -218,10 +229,10 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                 marginBottom: '20px',
               }}
             >
-              <p style={{ margin: '5px 0' }}>
+              <p style={{ margin: '5px 0', color: '#333' }}>
                 <strong>Platform:</strong> TikTok Shop
               </p>
-              <p style={{ margin: '5px 0' }}>
+              <p style={{ margin: '5px 0', color: '#333' }}>
                 <strong>Toko ERP:</strong>{' '}
                 {stores.find((s) => s.id === selectedStore)?.name}
               </p>
@@ -239,6 +250,8 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
                   borderRadius: '6px',
                   backgroundColor: 'white',
                   cursor: 'pointer',
+                  color: '#333',
+                  fontWeight: 'bold',
                 }}
               >
                 Kembali
@@ -274,6 +287,7 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
             fontSize: '24px',
             cursor: 'pointer',
             color: '#999',
+            lineHeight: 1,
           }}
         >
           ×
@@ -281,4 +295,4 @@ export default function ChannelWizard({ stores }: ChannelWizardProps) {
       </div>
     </div>
   );
-                }
+}

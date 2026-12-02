@@ -5,6 +5,7 @@ import OrderTable from "@/components/pesanan/OrderTable";
 import SaldoCard from "@/components/pesanan/SaldoCard";
 import SettledTable from "@/components/pesanan/SettledTable";
 import ChannelWizard from "@/components/pesanan/ChannelWizard";
+import SyncHistoryModal from "@/components/pesanan/SyncHistoryModal";
 
 export const dynamic = "force-dynamic";
 
@@ -34,12 +35,12 @@ export default async function PesananPage({ searchParams }: PageProps) {
   let channels: any[] = [];
   let channelOptions: any[] = [];
   let total: any = null;
+  let syncLogs: any[] = [];
 
   // --- FETCHING DATA BERDASARKAN TAB ---
   if (activeTab === "logistik") {
     const allowedStatuses = ['AWAITING_COLLECTION', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'RETURNED', 'CANCELLED'];
 
-    // Ambil daftar channel untuk dropdown filter
     const { data: tokens } = await supabaseServer
       .from("tiktok_tokens")
       .select("shop_id, store_id, stores (name)");
@@ -131,6 +132,30 @@ export default async function PesananPage({ searchParams }: PageProps) {
       pending_withdrawal: acc.pending_withdrawal + c.pending_withdrawal,
       saldo_virtual: acc.saldo_virtual + c.saldo_virtual,
     }), { unsettled: 0, settled_amount: 0, withdrawn: 0, pending_withdrawal: 0, saldo_virtual: 0 });
+
+    // 6. Fetch sync logs untuk modal
+    const { data: syncLogsData } = await supabaseServer
+      .from("finance_sync_logs")
+      .select(`
+        id,
+        run_id,
+        store_id,
+        platform_id,
+        trigger_type,
+        sync_type,
+        status,
+        total_processed,
+        total_settled,
+        finished_at,
+        error_message,
+        created_at,
+        stores (name),
+        platforms (name)
+      `)
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+    syncLogs = syncLogsData || [];
   }
 
   return (
@@ -158,6 +183,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
       {activeTab === "terbayar" && (
         <>
+          <SyncHistoryModal logs={syncLogs} />
           <SaldoCard total={total} channels={channels} />
           <SettledTable settlements={settlements} />
         </>

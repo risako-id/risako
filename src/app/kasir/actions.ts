@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
+import { getActiveStoreId } from "@/lib/auth/role";
 
 export async function prosesKasir(fd: FormData) {
   const sku_id = String(fd.get("sku_id"));
@@ -8,13 +9,29 @@ export async function prosesKasir(fd: FormData) {
   const cash_account_id = String(fd.get("cash_account_id")); // <-- Dompet Tujuan
   if (!sku_id || qty <= 0 || !cash_account_id) return;
 
-  const { data: store } = await supabaseServer.from("stores").select("id").limit(1).single();
-  const { data: platform } = await supabaseServer.from("platforms").select("id").eq("name", "Offline").single();
-  if (!store || !platform) throw new Error("Data master belum siap.");
+  const storeId = await getActiveStoreId();
 
-  const { data: sku } = await supabaseServer.from("skus").select("sell_price, cost_price").eq("id", sku_id).single();
-  if (!sku) throw new Error("Produk tidak ditemukan.");
-  
+  const { data: platform } = await supabaseServer.from("platforms").select("id").eq("name", "Offline").single();
+  if (!platform) throw new Error("Data master belum siap.");
+
+  // Validasi SKU milik toko aktif
+  const { data: sku } = await supabaseServer
+    .from("skus")
+    .select("sell_price, cost_price")
+    .eq("id", sku_id)
+    .eq("store_id", storeId)
+    .single();
+  if (!sku) throw new Error("Produk tidak ditemukan di toko aktif.");
+
+  // Validasi dompet milik toko aktif
+  const { data: account } = await supabaseServer
+    .from("cash_accounts")
+    .select("id")
+    .eq("id", cash_account_id)
+    .eq("store_id", storeId)
+    .single();
+  if (!account) throw new Error("Dompet tidak ditemukan di toko aktif.");
+
   const total_amount = sku.sell_price * qty;
   const external_order_id = `POS-${Date.now()}`;
 
@@ -22,7 +39,7 @@ export async function prosesKasir(fd: FormData) {
   const { data: order, error: errOrder } = await supabaseServer
     .from("orders")
     .insert({
-      store_id: store.id,
+      store_id: storeId,
       platform_id: platform.id,
       external_order_id,
       status: "COMPLETED",
@@ -38,7 +55,7 @@ export async function prosesKasir(fd: FormData) {
     .from("order_items")
     .insert({
       order_id: order.id,
-      store_id: store.id,
+      store_id: storeId,
       sku_id: sku_id,
       quantity: qty,
       unit_price: sku.sell_price,
@@ -59,8 +76,8 @@ export async function prosesKasir(fd: FormData) {
 
   // 4. Catat Uang Masuk ke Dompet TERTENTU
   await supabaseServer.from("cash_transactions").insert({
-    store_id: store.id,
-    cash_account_id: cash_account_id, // <-- Uang masuk ke dompet ini
+    store_id: storeId,
+    cash_account_id: cash_account_id,
     type: "in",
     category: "sale",
     amount: total_amount,

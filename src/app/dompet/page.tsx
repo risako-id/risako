@@ -1,7 +1,7 @@
 import { supabaseServer } from "@/lib/supabase-server";
 import { tambahDompet } from "./actions";
 import FormDompet from "@/components/dompet/FormDompet";
-import { getCurrentRole } from "@/lib/auth/role";
+import { getCurrentRole, getActiveStoreId } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
@@ -9,10 +9,12 @@ export const dynamic = "force-dynamic";
 export default async function DompetPage() {
   const role = await getCurrentRole();
   if (role !== "owner") redirect("/");
+  const storeId = await getActiveStoreId();
 
   const { data: accounts } = await supabaseServer
     .from("cash_accounts")
     .select("*")
+    .eq("store_id", storeId)
     .order("type", { ascending: true })
     .order("created_at", { ascending: true });
 
@@ -20,14 +22,30 @@ export default async function DompetPage() {
   const totalUtang = accounts?.filter(a => a.type === 'liability').reduce((acc, curr) => acc + Number(curr.balance), 0) || 0;
 
   return (
-    <div>
-      <h1>Dompet & Akun Kredit</h1>
-      <div style={{ display: 'flex', gap: '20px', marginBottom: '20px' }}>
-        <div className="card" style={{ flex: 1, borderLeft: '4px solid #2e7d32' }}>
+    <div className="dompet-wrap">
+      <style>{`
+        .dompet-wrap { width: 100%; max-width: 900px; margin: 0 auto; }
+        .stat-row { display: flex; gap: 20px; margin-bottom: 20px; flex-wrap: wrap; }
+        .stat-card { flex: 1; min-width: 220px; }
+        .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        @media (max-width: 640px) {
+          .stat-row { flex-direction: column; gap: 12px; }
+          .stat-card { min-width: 0; }
+          .grid-form { grid-template-columns: 1fr !important; }
+          .page-title { font-size: 1.25rem !important; }
+          .section-title { font-size: 1.05rem !important; }
+          .resp-table th, .resp-table td { padding: 8px 6px !important; font-size: 0.78rem !important; }
+          .dompet-wrap .card { padding: 12px !important; }
+        }
+      `}</style>
+
+      <h1 className="page-title">Dompet & Akun Kredit</h1>
+      <div className="stat-row">
+        <div className="card stat-card" style={{ borderLeft: '4px solid #2e7d32' }}>
           <p style={{ margin: 0, color: '#666' }}>Total Uang Fisik (Aset)</p>
           <h2 style={{ margin: '5px 0 0 0', color: '#2e7d32' }}>Rp {totalAset.toLocaleString('id-ID')}</h2>
         </div>
-        <div className="card" style={{ flex: 1, borderLeft: '4px solid #c62828' }}>
+        <div className="card stat-card" style={{ borderLeft: '4px solid #c62828' }}>
           <p style={{ margin: 0, color: '#666' }}>Total Utang (Liabilitas)</p>
           <h2 style={{ margin: '5px 0 0 0', color: '#c62828' }}>Rp {totalUtang.toLocaleString('id-ID')}</h2>
         </div>
@@ -35,9 +53,9 @@ export default async function DompetPage() {
 
       <FormDompet action={tambahDompet} />
 
-      <h2>Daftar Dompet</h2>
-      <div className="card" style={{ padding: 0 }}>
-        <table>
+      <h2 className="section-title">Daftar Dompet</h2>
+      <div className="card table-scroll" style={{ padding: 0 }}>
+        <table className="resp-table">
           <thead>
             <tr>
               <th>Nama</th>

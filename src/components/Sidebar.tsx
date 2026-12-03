@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/app/login/actions";
 
-export default function Sidebar({ role }: { role: string | null }) {
+export default function Sidebar({ role, storeName }: { role: string | null; storeName: string | null }) {
   const [isOpen, setIsOpen] = useState(false);
   const [openMenus, setOpenMenus] = useState<string[]>([]);
   const pathname = usePathname();
@@ -50,6 +50,23 @@ export default function Sidebar({ role }: { role: string | null }) {
 
       <aside className={`sidebar ${isOpen ? 'open' : ''}`} style={{ display: 'flex', flexDirection: 'column' }}>
         <h2 style={{ color: 'white', marginTop: 0, marginBottom: '20px' }}>Risako ERP</h2>
+        
+        {/* INDIKATOR TOKO AKTIF */}
+        {storeName && (
+          <div style={{ 
+            padding: '10px 15px', 
+            background: '#2a2a2a', 
+            borderRadius: '6px', 
+            marginBottom: '20px',
+            fontSize: '0.85rem',
+            borderLeft: '3px solid #4caf50'
+          }}>
+            <div style={{ color: '#888', marginBottom: '4px', fontSize: '0.75rem' }}>TOKO AKTIF</div>
+            <div style={{ color: '#fff', fontWeight: 'bold' }}>
+              {storeName}
+            </div>
+          </div>
+        )}
         
         <nav style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
           <Link href="/" style={linkStyle("/")}>📊 Dashboard</Link>
@@ -145,8 +162,6 @@ export default function Sidebar({ role }: { role: string | null }) {
           </form>
         </div>
       </aside>
-
-      {isOpen && <div className="overlay" onClick={() => setIsOpen(false)} />}
     </>
   );
 }

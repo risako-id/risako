@@ -12,8 +12,12 @@ export default async function KeuanganPage() {
   if (role !== "owner") redirect("/");
   const storeId = await getActiveStoreId();
 
+  // Hanya dompet AKTIF milik toko aktif (untuk dropdown form)
   const { data: cashAccounts } = await supabaseServer
-    .from("cash_accounts").select("id, name, type").eq("store_id", storeId);
+    .from("cash_accounts")
+    .select("id, name, type")
+    .eq("store_id", storeId)
+    .eq("is_active", true);
 
   const { data: accounts } = await supabaseServer
     .from("cash_accounts").select("*").eq("store_id", storeId);

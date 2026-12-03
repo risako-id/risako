@@ -1,26 +1,42 @@
 import { supabaseServer } from "@/lib/supabase-server";
+import { getActiveStoreId } from "@/lib/auth/role";
 import { catatPembelian } from "./actions";
 import FormPembelian from "@/components/pembelian/FormPembelian";
 
 export const dynamic = "force-dynamic";
 
 export default async function PembelianPage() {
+  const storeId = await getActiveStoreId();
+
   const [rmRes, pkgRes, cashRes, supRes] = await Promise.all([
-    supabaseServer.from("raw_materials").select("id, name").order("name"),
-    supabaseServer.from("packaging_materials").select("id, name").order("name"),
-    supabaseServer.from("cash_accounts").select("id, name").order("name"),
-    supabaseServer.from("suppliers").select("id, name").order("name"),
+    supabaseServer.from("raw_materials").select("id, name").eq("store_id", storeId).order("name"),
+    supabaseServer.from("packaging_materials").select("id, name").eq("store_id", storeId).order("name"),
+    supabaseServer.from("cash_accounts").select("id, name").eq("store_id", storeId).eq("is_active", true).order("name"),
+    supabaseServer.from("suppliers").select("id, name").eq("store_id", storeId).order("name"),
   ]);
 
   const { data: history } = await supabaseServer
     .from("purchases")
     .select("*, suppliers(name)")
+    .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(10);
 
   return (
-    <div>
-      <h1>Pembelian Stok</h1>
+    <div className="pembelian-wrap">
+      <style>{`
+        .pembelian-wrap { width: 100%; max-width: 900px; margin: 0 auto; }
+        .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        @media (max-width: 640px) {
+          .grid-form { grid-template-columns: 1fr !important; }
+          .page-title { font-size: 1.25rem !important; }
+          .section-title { font-size: 1.05rem !important; }
+          .resp-table th, .resp-table td { padding: 8px 6px !important; font-size: 0.78rem !important; }
+          .pembelian-wrap .card { padding: 12px !important; }
+        }
+      `}</style>
+
+      <h1 className="page-title">Pembelian Stok</h1>
       <FormPembelian 
         action={catatPembelian} 
         rawMaterials={rmRes.data || []} 
@@ -29,9 +45,9 @@ export default async function PembelianPage() {
         suppliers={supRes.data || []}
       />
 
-      <h2>Riwayat Pembelian Terakhir</h2>
-      <div className="card" style={{ padding: 0 }}>
-        <table>
+      <h2 className="section-title">Riwayat Pembelian Terakhir</h2>
+      <div className="card table-scroll" style={{ padding: 0 }}>
+        <table className="resp-table">
           <thead>
             <tr>
               <th>Tanggal</th>

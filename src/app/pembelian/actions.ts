@@ -1,6 +1,36 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
+import { getActiveStoreId } from "@/lib/auth/role";
+
+// Helper validasi kepemilikan
+async function assertSupplierOwned(supplierId: string, storeId: string) {
+  const { data } = await supabaseServer
+    .from("suppliers").select("id")
+    .eq("id", supplierId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Supplier tidak ditemukan di toko aktif.");
+}
+
+async function assertRawMaterialOwned(rmId: string, storeId: string) {
+  const { data } = await supabaseServer
+    .from("raw_materials").select("id")
+    .eq("id", rmId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Bahan baku tidak ditemukan di toko aktif.");
+}
+
+async function assertPackagingOwned(pkgId: string, storeId: string) {
+  const { data } = await supabaseServer
+    .from("packaging_materials").select("id")
+    .eq("id", pkgId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Kemasan tidak ditemukan di toko aktif.");
+}
+
+async function assertCashAccountOwned(accountId: string, storeId: string) {
+  const { data } = await supabaseServer
+    .from("cash_accounts").select("id")
+    .eq("id", accountId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Dompet tidak ditemukan di toko aktif.");
+}
 
 export async function catatPembelian(fd: FormData) {
   const item_type = String(fd.get("item_type"));
@@ -14,21 +44,30 @@ export async function catatPembelian(fd: FormData) {
 
   if (!item_type || !item_id || !supplier_id || qty <= 0 || total_price <= 0 || !payment_method) return;
 
-  const { data: store } = await supabaseServer.from("stores").select("id").limit(1).single();
-  if (!store) throw new Error("Toko belum disetup.");
+  const storeId = await getActiveStoreId();
+
+  // Validasi kepemilikan supplier
+  await assertSupplierOwned(supplier_id, storeId);
+
+  // Validasi kepemilikan item (bahan baku atau kemasan)
+  if (item_type === "raw_material") {
+    await assertRawMaterialOwned(item_id, storeId);
+  } else {
+    await assertPackagingOwned(item_id, storeId);
+  }
+
+  // Validasi kepemilikan dompet
+  await assertCashAccountOwned(payment_method, storeId);
 
   // 1. Cek tipe dompet yang dipilih
   const { data: account } = await supabaseServer.from("cash_accounts").select("type").eq("id", payment_method).single();
   const isKredit = account?.type === "liability";
 
   // 2. Tentukan status pembayaran
-  // Jika isKredit, tidak ada uang yang keluar dari Kas/Bank. Tapi status transaksi 'paid' (karena barang sudah didapat).
-  // Kita anggap kreditur sudah membayar lunas ke supplier.
-  
   const { data: purchase, error: errPurchase } = await supabaseServer
     .from("purchases")
     .insert({
-      store_id: store.id, item_type, item_id, supplier_id, qty, total_price,
+      store_id: storeId, item_type, item_id, supplier_id, qty, total_price,
       note: note || "Pembelian Barang", payment_status: "paid" 
     })
     .select("id").single();
@@ -46,23 +85,17 @@ export async function catatPembelian(fd: FormData) {
 
   // 4. Catat Uang / Utang
   if (isKredit) {
-    // SKENARIO A: Beli pakai Owner Loan / Kredit BCA
-    // Uang Kas Aman. Utang bertambah (trigger DB otomatis menambah saldo dompet liability)
     await supabaseServer.from("cash_transactions").insert({
-      store_id: store.id, 
+      store_id: storeId, 
       cash_account_id: payment_method, 
-      type: "out", // 'out' di liability artinya utang bertambah
+      type: "out",
       category: "purchase", 
       amount: total_price, 
       description: `Beli ${note || "barang"} via Kredit`
     });
-    
-    // Opsional: Jika ada tanggal jatuh tempo, kita juga simpan datanya di masa depan untuk pengingat tagihan kredit.
   } else {
-    // SKENARIO B: Beli Lunas pakai Kas/Bank
-    // Uang Kas Berkurang (trigger DB otomatis mengurangi saldo dompet aset)
     await supabaseServer.from("cash_transactions").insert({
-      store_id: store.id, 
+      store_id: storeId, 
       cash_account_id: payment_method, 
       type: "out", 
       category: item_type, 

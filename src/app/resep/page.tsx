@@ -1,115 +1,94 @@
+"use server";
+import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId } from "@/lib/auth/role";
-import { hapusResepBahan, hapusResepKemasan } from "./actions";
-import FormResep from "@/components/resep/FormResep";
-import { getCurrentRole } from "@/lib/auth/role";
-import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
+async function assertSkuOwned(skuId: string, storeId: string) {
+  const { data } = await supabaseServer.from("skus").select("id")
+    .eq("id", skuId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Produk tidak ditemukan di toko aktif.");
+}
+async function assertRawMaterialOwned(rmId: string, storeId: string) {
+  const { data } = await supabaseServer.from("raw_materials").select("id")
+    .eq("id", rmId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Bahan tidak ditemukan di toko aktif.");
+}
+async function assertPackagingOwned(pkgId: string, storeId: string) {
+  const { data } = await supabaseServer.from("packaging_materials").select("id")
+    .eq("id", pkgId).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Kemasan tidak ditemukan di toko aktif.");
+}
 
-export default async function ResepPage() {
-  const role = await getCurrentRole();
-  if (role !== "owner") redirect("/");
+export async function simpanResepBahan(fd: FormData) {
+  const sku_id = String(fd.get("sku_id"));
+  const raw_material_ids = fd.getAll("raw_material_id[]");
+  const quantities = fd.getAll("quantity_needed[]");
+
+  if (!sku_id || raw_material_ids.length === 0) return;
+
   const storeId = await getActiveStoreId();
+  await assertSkuOwned(sku_id, storeId);
 
-  const [skusRes, rmRes, pkgRes, recipeRes, recipePkgRes] = await Promise.all([
-    supabaseServer.from("skus").select("id, sku_code, products(name)").eq("store_id", storeId),
-    supabaseServer.from("raw_materials").select("id, name").eq("store_id", storeId),
-    supabaseServer.from("packaging_materials").select("id, name").eq("store_id", storeId),
-    supabaseServer.from("recipes").select("id, quantity_needed, skus(sku_code, products(name)), raw_materials(name, unit)").eq("store_id", storeId),
-    supabaseServer.from("recipe_packagings").select("id, quantity_needed, deduct_on, skus(sku_code, products(name)), packaging_materials(name, unit)").eq("store_id", storeId),
-  ]);
+  const inserts = [];
+  for (let i = 0; i < raw_material_ids.length; i++) {
+    const rm_id = String(raw_material_ids[i]);
+    const qty = Number(quantities[i] || 0);
+    if (rm_id && qty > 0) {
+      await assertRawMaterialOwned(rm_id, storeId);
+      inserts.push({ sku_id, raw_material_id: rm_id, quantity_needed: qty, store_id: storeId });
+    }
+  }
 
-  const skus = (skusRes.data || []).map(s => ({
-    id: s.id, name: (s.products as any)?.name || "Unknown", sku_code: s.sku_code
-  }));
+  if (inserts.length > 0) {
+    const { error } = await supabaseServer.from("recipes").insert(inserts);
+    if (error) throw new Error(error.message);
+  }
+  revalidatePath("/resep");
+}
 
-  return (
-    <div className="resep-wrap">
-      <style>{`
-        .resep-wrap { width: 100%; max-width: 1000px; margin: 0 auto; }
-        .resep-cols { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 30px; }
-        .resep-card { flex: 1; min-width: 320px; padding: 0; }
-        .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        @media (max-width: 640px) {
-          .resep-cols { flex-direction: column; gap: 12px; }
-          .resep-card { min-width: 0; }
-          .page-title { font-size: 1.25rem !important; }
-          .resp-table th, .resp-table td { padding: 8px 6px !important; font-size: 0.78rem !important; }
-          .resep-wrap .card { padding: 12px !important; }
-        }
-      `}</style>
+export async function simpanResepKemasan(fd: FormData) {
+  const sku_id = String(fd.get("sku_id"));
+  const packaging_ids = fd.getAll("packaging_material_id[]");
+  const quantities = fd.getAll("quantity_needed[]");
+  const rowCount = Number(fd.get("pkg_row_count") || 0);
 
-      <h1 className="page-title">Manajemen Resep (BOM)</h1>
+  if (!sku_id || packaging_ids.length === 0) return;
 
-      <FormResep
-        skus={skus}
-        rawMaterials={rmRes.data || []}
-        packagings={pkgRes.data || []}
-      />
+  const storeId = await getActiveStoreId();
+  await assertSkuOwned(sku_id, storeId);
 
-      <div className="resep-cols">
-        <div className="card resep-card">
-          <h3 style={{ padding: '15px', margin: 0, borderBottom: '1px solid #eee' }}>Daftar Resep Dapur</h3>
-          <div className="table-scroll">
-            <table className="resp-table">
-              <thead><tr><th>Produk</th><th>Bahan</th><th>Qty</th><th>Aksi</th></tr></thead>
-              <tbody>
-                {recipeRes.data?.map(r => (
-                  <tr key={r.id}>
-                    <td><strong>{(r.skus as any)?.products?.name}</strong> ({(r.skus as any)?.sku_code})</td>
-                    <td>{(r.raw_materials as any)?.name}</td>
-                    <td>{r.quantity_needed} {(r.raw_materials as any)?.unit}</td>
-                    <td>
-                      <form action={async () => { "use server"; await hapusResepBahan(r.id); }}>
-                        <button type="submit" style={{ background: '#c62828', padding: '5px 10px', fontSize: '0.8rem' }}>Hapus</button>
-                      </form>
-                    </td>
-                  </tr>
-                ))}
-                {(!recipeRes.data || recipeRes.data.length === 0) && (
-                  <tr><td colSpan={4} style={{ textAlign: 'center', padding: '20px', color: '#888' }}>Belum ada resep dapur.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+  const inserts = [];
+  for (let i = 0; i < packaging_ids.length; i++) {
+    const pkg_id = String(packaging_ids[i]);
+    const qty = Number(quantities[i] || 0);
+    const deduct_on = fd.get(`deduct_on_${i}`) === "all" ? "all" : "online";
+    if (pkg_id && qty > 0) {
+      await assertPackagingOwned(pkg_id, storeId);
+      inserts.push({ sku_id, packaging_material_id: pkg_id, quantity_needed: qty, store_id: storeId, deduct_on });
+    }
+  }
 
-        <div className="card resep-card">
-          <h3 style={{ padding: '15px', margin: 0, borderBottom: '1px solid #eee' }}>Daftar Resep Packing</h3>
-          <div className="table-scroll">
-            <table className="resp-table">
-              <thead><tr><th>Produk</th><th>Kemasan</th><th>Qty</th><th>Potong Di</th><th>Aksi</th></tr></thead>
-              <tbody>
-                {recipePkgRes.data?.map(r => (
-                  <tr key={r.id}>
-                    <td><strong>{(r.skus as any)?.products?.name}</strong> ({(r.skus as any)?.sku_code})</td>
-                    <td>{(r.packaging_materials as any)?.name}</td>
-                    <td>{r.quantity_needed} {(r.packaging_materials as any)?.unit}</td>
-                    <td>
-                      <span style={{
-                        padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold',
-                        background: r.deduct_on === 'all' ? '#fff3cd' : '#e2e3e5',
-                        color: r.deduct_on === 'all' ? '#856404' : '#383d41',
-                      }}>
-                        {r.deduct_on === 'all' ? 'ONLINE + KASIR' : 'ONLINE'}
-                      </span>
-                    </td>
-                    <td>
-                      <form action={async () => { "use server"; await hapusResepKemasan(r.id); }}>
-                        <button type="submit" style={{ background: '#c62828', padding: '5px 10px', fontSize: '0.8rem' }}>Hapus</button>
-                      </form>
-                    </td>
-                  </tr>
-                ))}
-                {(!recipePkgRes.data || recipePkgRes.data.length === 0) && (
-                  <tr><td colSpan={5} style={{ textAlign: 'center', padding: '20px', color: '#888' }}>Belum ada resep packing.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  if (inserts.length > 0) {
+    const { error } = await supabaseServer.from("recipe_packagings").insert(inserts);
+    if (error) throw new Error(error.message);
+  }
+  revalidatePath("/resep");
+}
+
+export async function hapusResepBahan(id: string) {
+  const storeId = await getActiveStoreId();
+  const { data } = await supabaseServer.from("recipes").select("id")
+    .eq("id", id).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Resep tidak ditemukan di toko aktif.");
+  await supabaseServer.from("recipes").delete().eq("id", id);
+  revalidatePath("/resep");
+}
+
+export async function hapusResepKemasan(id: string) {
+  const storeId = await getActiveStoreId();
+  const { data } = await supabaseServer.from("recipe_packagings").select("id")
+    .eq("id", id).eq("store_id", storeId).maybeSingle();
+  if (!data) throw new Error("Resep tidak ditemukan di toko aktif.");
+  await supabaseServer.from("recipe_packagings").delete().eq("id", id);
+  revalidatePath("/resep");
 }

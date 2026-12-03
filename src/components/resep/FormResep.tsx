@@ -11,7 +11,7 @@ export default function FormResep({ skus, rawMaterials, packagings }: {
   const [packingRows, setPackingRows] = useState([{ id: Date.now() }]);
 
   const addBahanRow = () => setBahanRows([...bahanRows, { id: Date.now() }]);
-  const removeBahanRow = (id: number) => setBahanRows(bahanRows.filter(r => r !== id));
+  const removeBahanRow = (id: number) => setBahanRows(bahanRows.filter(r => r.id !== id));
 
   const addPackingRow = () => setPackingRows([...packingRows, { id: Date.now() }]);
   const removePackingRow = (id: number) => setPackingRows(packingRows.filter(r => r.id !== id));

@@ -6,7 +6,7 @@ import { getActiveStoreId } from "@/lib/auth/role";
 export async function prosesKasir(fd: FormData) {
   const sku_id = String(fd.get("sku_id"));
   const qty = Number(fd.get("qty") || 0);
-  const cash_account_id = String(fd.get("cash_account_id")); // <-- Dompet Tujuan
+  const cash_account_id = String(fd.get("cash_account_id"));
   if (!sku_id || qty <= 0 || !cash_account_id) return;
 
   const storeId = await getActiveStoreId();
@@ -14,22 +14,14 @@ export async function prosesKasir(fd: FormData) {
   const { data: platform } = await supabaseServer.from("platforms").select("id").eq("name", "Offline").single();
   if (!platform) throw new Error("Data master belum siap.");
 
-  // Validasi SKU milik toko aktif
   const { data: sku } = await supabaseServer
-    .from("skus")
-    .select("sell_price, cost_price")
-    .eq("id", sku_id)
-    .eq("store_id", storeId)
-    .single();
+    .from("skus").select("sell_price, cost_price")
+    .eq("id", sku_id).eq("store_id", storeId).single();
   if (!sku) throw new Error("Produk tidak ditemukan di toko aktif.");
 
-  // Validasi dompet milik toko aktif
   const { data: account } = await supabaseServer
-    .from("cash_accounts")
-    .select("id")
-    .eq("id", cash_account_id)
-    .eq("store_id", storeId)
-    .single();
+    .from("cash_accounts").select("id")
+    .eq("id", cash_account_id).eq("store_id", storeId).single();
   if (!account) throw new Error("Dompet tidak ditemukan di toko aktif.");
 
   const total_amount = sku.sell_price * qty;
@@ -65,7 +57,7 @@ export async function prosesKasir(fd: FormData) {
     .single();
   if (errItem) throw new Error(errItem.message);
 
-  // 3. Potong Stok Produk
+  // 3. Potong Stok Produk Jadi
   await supabaseServer.from("stock_movements").insert({
     sku_id: sku_id,
     movement_type: "sale",
@@ -74,7 +66,23 @@ export async function prosesKasir(fd: FormData) {
     note: `Penjualan Offline: ${external_order_id}`
   });
 
-  // 4. Catat Uang Masuk ke Dompet TERTENTU
+  // 3b. Potong Kemasan yang ber-mode 'all' (online + kasir)
+  const { data: pkgRecipes } = await supabaseServer
+    .from("recipe_packagings")
+    .select("packaging_material_id, quantity_needed")
+    .eq("sku_id", sku_id)
+    .eq("deduct_on", "all");
+  for (const pr of pkgRecipes || []) {
+    await supabaseServer.from("packaging_movements").insert({
+      packaging_material_id: pr.packaging_material_id,
+      movement_type: "sale",
+      qty_change: -(qty * Number(pr.quantity_needed)),
+      order_id: order.id,
+      note: `Penjualan Offline: ${external_order_id}`
+    });
+  }
+
+  // 4. Catat Uang Masuk ke Dompet
   await supabaseServer.from("cash_transactions").insert({
     store_id: storeId,
     cash_account_id: cash_account_id,
@@ -86,6 +94,7 @@ export async function prosesKasir(fd: FormData) {
 
   revalidatePath("/kasir");
   revalidatePath("/produk");
+  revalidatePath("/kemasan");
   revalidatePath("/dompet");
   revalidatePath("/keuangan");
 }

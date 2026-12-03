@@ -1,6 +1,7 @@
 import { supabaseServer } from "@/lib/supabase-server";
 import { tambahDompet } from "./actions";
 import FormDompet from "@/components/dompet/FormDompet";
+import DompetActions from "@/components/dompet/DompetActions";
 import { getCurrentRole, getActiveStoreId } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
 
@@ -61,15 +62,29 @@ export default async function DompetPage() {
               <th>Nama</th>
               <th>Tipe</th>
               <th>Saldo / Utang</th>
+              <th>Status</th>
+              <th>Aksi</th>
             </tr>
           </thead>
           <tbody>
             {accounts?.map((a) => (
-              <tr key={a.id}>
+              <tr key={a.id} style={{ opacity: a.is_active ? 1 : 0.55 }}>
                 <td><strong>{a.name}</strong></td>
                 <td style={{ textTransform: 'capitalize' }}>{a.type === 'liability' ? 'Utang / Kredit' : 'Aset / Uang'}</td>
                 <td style={{ color: a.type === 'liability' ? '#c62828' : '#2e7d32', fontWeight: 'bold' }}>
                   Rp {Number(a.balance).toLocaleString('id-ID')}
+                </td>
+                <td>
+                  <span style={{
+                    padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold',
+                    background: a.is_active ? '#d4edda' : '#e2e3e5',
+                    color: a.is_active ? '#155724' : '#383d41',
+                  }}>
+                    {a.is_active ? 'AKTIF' : 'NONAKTIF'}
+                  </span>
+                </td>
+                <td>
+                  <DompetActions account={{ id: a.id, name: a.name, type: a.type, is_active: a.is_active }} />
                 </td>
               </tr>
             ))}

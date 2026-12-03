@@ -12,35 +12,55 @@ export default async function KasirPage() {
     .from("skus")
     .select("id, sku_code, sell_price, products(name)")
     .eq("store_id", storeId);
-  const skus = (skusData || []).map(s => ({ 
+  const skus = (skusData || []).map(s => ({
     id: s.id, name: (s.products as any)?.name, sku_code: s.sku_code, sell_price: s.sell_price
   }));
 
-  // Ambil data dompet
   const { data: cashAccounts } = await supabaseServer
     .from("cash_accounts")
     .select("id, name")
     .eq("store_id", storeId)
     .order("name");
 
-  const { data: orders } = await supabaseServer
-    .from("orders")
-    .select(`
-      id, external_order_id, total_amount, created_at,
-      order_items (quantity, skus (sku_code, products(name)))
-    `)
-    .eq("store_id", storeId)
-    .order("created_at", { ascending: false })
-    .limit(10);
+  // HANYA transaksi offline (platform "Offline"), bukan pesanan online
+  const { data: offlinePlatform } = await supabaseServer
+    .from("platforms").select("id").eq("name", "Offline").maybeSingle();
+
+  let orders: any[] = [];
+  if (offlinePlatform) {
+    const { data } = await supabaseServer
+      .from("orders")
+      .select(`
+        id, external_order_id, total_amount, created_at,
+        order_items (quantity, skus (sku_code, products(name)))
+      `)
+      .eq("store_id", storeId)
+      .eq("platform_id", offlinePlatform.id)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    orders = data || [];
+  }
 
   return (
-    <div>
-      <h1>Kasir Offline</h1>
+    <div className="kasir-wrap">
+      <style>{`
+        .kasir-wrap { width: 100%; max-width: 900px; margin: 0 auto; }
+        .kasir-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        @media (max-width: 640px) {
+          .grid-form { grid-template-columns: 1fr !important; }
+          .kasir-title { font-size: 1.25rem !important; }
+          .kasir-sub { font-size: 1.05rem !important; margin-top: 16px !important; }
+          .kasir-table th, .kasir-table td { padding: 8px 6px !important; font-size: 0.78rem !important; }
+          .kasir-wrap .card { padding: 12px !important; }
+        }
+      `}</style>
+
+      <h1 className="kasir-title">Kasir Offline</h1>
       <FormKasir action={prosesKasir} skus={skus} cashAccounts={cashAccounts || []} />
 
-      <h2>Riwayat Transaksi Offline Terakhir</h2>
-      <div className="card" style={{ padding: 0 }}>
-        <table>
+      <h2 className="kasir-sub">Riwayat Transaksi Offline Terakhir</h2>
+      <div className="card kasir-table-scroll" style={{ padding: 0 }}>
+        <table className="kasir-table">
           <thead>
             <tr>
               <th>Waktu</th>

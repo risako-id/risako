@@ -16,10 +16,12 @@ export default async function KasirPage() {
     id: s.id, name: (s.products as any)?.name, sku_code: s.sku_code, sell_price: s.sell_price
   }));
 
+  // Hanya dompet AKTIF milik toko aktif
   const { data: cashAccounts } = await supabaseServer
     .from("cash_accounts")
     .select("id, name")
     .eq("store_id", storeId)
+    .eq("is_active", true)
     .order("name");
 
   // HANYA transaksi offline (platform "Offline"), bukan pesanan online

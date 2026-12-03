@@ -1,17 +1,27 @@
 import { supabaseServer } from "@/lib/supabase-server";
+import { getActiveStoreId } from "@/lib/auth/role";
 import { prosesKasir } from "./actions";
 import FormKasir from "@/components/kasir/FormKasir";
 
 export const dynamic = "force-dynamic";
 
 export default async function KasirPage() {
-  const { data: skusData } = await supabaseServer.from("skus").select("id, sku_code, sell_price, products(name)");
+  const storeId = await getActiveStoreId();
+
+  const { data: skusData } = await supabaseServer
+    .from("skus")
+    .select("id, sku_code, sell_price, products(name)")
+    .eq("store_id", storeId);
   const skus = (skusData || []).map(s => ({ 
     id: s.id, name: (s.products as any)?.name, sku_code: s.sku_code, sell_price: s.sell_price
   }));
 
   // Ambil data dompet
-  const { data: cashAccounts } = await supabaseServer.from("cash_accounts").select("id, name").order("name");
+  const { data: cashAccounts } = await supabaseServer
+    .from("cash_accounts")
+    .select("id, name")
+    .eq("store_id", storeId)
+    .order("name");
 
   const { data: orders } = await supabaseServer
     .from("orders")
@@ -19,6 +29,7 @@ export default async function KasirPage() {
       id, external_order_id, total_amount, created_at,
       order_items (quantity, skus (sku_code, products(name)))
     `)
+    .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(10);
 

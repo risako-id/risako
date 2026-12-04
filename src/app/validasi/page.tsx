@@ -17,7 +17,7 @@ export default async function ValidasiPage() {
     .select("id, name")
     .eq("store_id", storeId)
     .in("role", ["penjualan", "owner"]);
-
+  
   const { data: pendingProductions } = await supabaseServer
     .from("production_orders")
     .select("id, qty_produced, note, created_at, products(name)")
@@ -60,10 +60,10 @@ export default async function ValidasiPage() {
                 <td>{p.qty_produced} pcs</td>
                 <td>{p.note || "-"}</td>
                 <td>
-                  <FormValidasi
-                    production_id={p.id}
-                    penjualList={penjualData || []}
-                    action={validasiProduksi}
+                  <FormValidasi 
+                    production_id={p.id} 
+                    penjualList={penjualData || []} 
+                    action={validasiProduksi} 
                   />
                 </td>
               </tr>

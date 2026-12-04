@@ -4,6 +4,14 @@ import { validasiProduksi } from "./actions";
 import FormValidasi from "@/components/validasi/FormValidasi";
 import { redirect } from "next/navigation";
 
+function tglID(iso: string | null) {
+  if (!iso) return "-";
+  return new Date(iso).toLocaleString('id-ID', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
+}
+
 export const dynamic = "force-dynamic";
 
 export default async function ValidasiPage() {
@@ -11,7 +19,6 @@ export default async function ValidasiPage() {
   if (role !== "owner" && role !== "penjualan") redirect("/");
   const storeId = await getActiveStoreId();
 
-  // Owner + Penjualan bisa validasi (owner boleh validasi diri sendiri)
   const { data: penjualData } = await supabaseServer
     .from("employees")
     .select("id, name")
@@ -55,7 +62,7 @@ export default async function ValidasiPage() {
           <tbody>
             {pendingProductions?.map((p) => (
               <tr key={p.id}>
-                <td>{new Date(p.created_at).toLocaleString('id-ID')}</td>
+                <td>{tglID(p.created_at)}</td>
                 <td><strong>{(p.products as any)?.name}</strong></td>
                 <td>{p.qty_produced} pcs</td>
                 <td>{p.note || "-"}</td>

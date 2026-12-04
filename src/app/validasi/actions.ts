@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
+import { getActiveStoreId } from "@/lib/auth/role";
 
 export async function validasiProduksi(fd: FormData) {
   const production_id = String(fd.get("production_id"));
@@ -10,11 +11,18 @@ export async function validasiProduksi(fd: FormData) {
 
   if (!production_id || !validator_id) return;
 
-  // 1. Ambil data produksi untuk tahu product_id & qty
-  const { data: po } = await supabaseServer.from("production_orders").select("product_id, qty_produced").eq("id", production_id).single();
-  if (!po) throw new Error("Data produksi tidak ditemukan.");
+  const storeId = await getActiveStoreId();
 
-  // 2. Update status produksi menjadi VALIDATED
+  // Validasi production_order milik toko aktif
+  const { data: po } = await supabaseServer
+    .from("production_orders")
+    .select("product_id, qty_produced")
+    .eq("id", production_id)
+    .eq("store_id", storeId)
+    .single();
+  if (!po) throw new Error("Data produksi tidak ditemukan di toko aktif.");
+
+  // Update status produksi menjadi VALIDATED
   const { error: errUpdate } = await supabaseServer.from("production_orders").update({
     status: 'validated',
     validated_by: validator_id,
@@ -23,16 +31,23 @@ export async function validasiProduksi(fd: FormData) {
   
   if (errUpdate) throw new Error(errUpdate.message);
 
-  // 3. Jika ada barang rusak (waste), catat dan potong stok jadi
+  // Jika ada barang rusak (waste), catat dan potong stok jadi
   if (waste_qty > 0) {
     await supabaseServer.from("production_wastes").insert({
       production_order_id: production_id,
+      store_id: storeId,
       qty: waste_qty,
       reason: waste_reason || "Tanpa keterangan"
     });
 
     // Cari SKU dari produk ini untuk memotong stok jadi
-    const { data: sku } = await supabaseServer.from("skus").select("id").eq("product_id", po.product_id).limit(1).single();
+    const { data: sku } = await supabaseServer
+      .from("skus")
+      .select("id")
+      .eq("product_id", po.product_id)
+      .eq("store_id", storeId)
+      .limit(1)
+      .single();
     
     if (sku) {
       await supabaseServer.from("stock_movements").insert({

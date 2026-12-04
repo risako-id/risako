@@ -3,6 +3,14 @@ import { getActiveStoreId } from "@/lib/auth/role";
 import { prosesKasir } from "./actions";
 import FormKasir from "@/components/kasir/FormKasir";
 
+function tglID(iso: string | null) {
+  if (!iso) return "-";
+  return new Date(iso).toLocaleString('id-ID', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
+}
+
 export const dynamic = "force-dynamic";
 
 export default async function KasirPage() {
@@ -16,7 +24,6 @@ export default async function KasirPage() {
     id: s.id, name: (s.products as any)?.name, sku_code: s.sku_code, sell_price: s.sell_price
   }));
 
-  // Hanya dompet AKTIF milik toko aktif
   const { data: cashAccounts } = await supabaseServer
     .from("cash_accounts")
     .select("id, name")
@@ -24,7 +31,6 @@ export default async function KasirPage() {
     .eq("is_active", true)
     .order("name");
 
-  // HANYA transaksi offline (platform "Offline"), bukan pesanan online
   const { data: offlinePlatform } = await supabaseServer
     .from("platforms").select("id").eq("name", "Offline").maybeSingle();
 
@@ -75,7 +81,7 @@ export default async function KasirPage() {
           <tbody>
             {orders?.map((o) => (
               <tr key={o.id}>
-                <td>{new Date(o.created_at).toLocaleString('id-ID')}</td>
+                <td>{tglID(o.created_at)}</td>
                 <td>{o.external_order_id}</td>
                 <td>
                   {o.order_items?.map((item: any, i: number) => (

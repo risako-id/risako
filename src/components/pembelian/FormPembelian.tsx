@@ -5,12 +5,15 @@ export default function FormPembelian({ action, rawMaterials, packagings, cashAc
   action: (fd: FormData) => void,
   rawMaterials: any[],
   packagings: any[],
-  cashAccounts: any[],
+  cashAccounts: any[],   // harus punya { id, name, type }
   suppliers: any[]
 }) {
   const [type, setType] = useState("raw_material");
   const [mode, setMode] = useState<"lunas" | "tempo">("lunas");
   const items = type === "raw_material" ? rawMaterials : packagings;
+
+  const kas = cashAccounts.filter(a => a.type !== "liability");
+  const kredit = cashAccounts.filter(a => a.type === "liability");
 
   return (
     <form action={action} className="card" style={{ borderLeft: '4px solid #1565c0' }}>
@@ -36,13 +39,13 @@ export default function FormPembelian({ action, rawMaterials, packagings, cashAc
         <input name="total_price" type="number" placeholder="Total Harga (Rp)" required />
         <input name="note" placeholder="Keterangan (ex: Beli Puyuh)" />
 
-        {/* MODE PEMBAYARAN */}
+        {/* KATEGORI PEMBAYARAN KE SUPPLIER */}
         <div style={{ gridColumn: '1 / -1' }}>
-          <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '6px', color: '#666' }}>Metode Pembayaran</label>
+          <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '6px', color: '#666' }}>Status ke Supplier</label>
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
               <input type="radio" name="payment_mode" value="lunas" checked={mode === "lunas"} onChange={() => setMode("lunas")} />
-              💵 Lunas (Kas/Kredit)
+              ✅ Lunas (supplier dibayar)
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
               <input type="radio" name="payment_mode" value="tempo" checked={mode === "tempo"} onChange={() => setMode("tempo")} />
@@ -51,30 +54,23 @@ export default function FormPembelian({ action, rawMaterials, packagings, cashAc
           </div>
         </div>
 
-        {/* DOMPET - HANYA JIKA LUNAS */}
+        {/* SUMBER DANA — hanya saat LUNAS. Kas & Kredit keduanya = lunas, beda efek internal */}
         {mode === "lunas" && (
           <select name="payment_method" required>
             <option value="">-- Pilih Sumber Dana --</option>
-            <optgroup label="💵 BAYAR LUNAS (Uang Kas/Bank Berkurang)">
-              {cashAccounts.filter(a => a.type !== 'liability').map(a => (
-                <option key={a.id} value={a.id}>Lunas via {a.name}</option>
-              ))}
+            <optgroup label="💵 Kas & Bank (saldo berkurang)">
+              {kas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </optgroup>
-            <optgroup label="💳 BAYAR PAKAI KREDIT (Kas Aman)">
-              {cashAccounts.filter(a => a.type === 'liability').map(a => (
-                <option key={a.id} value={a.id}>Kredit via {a.name}</option>
-              ))}
+            <optgroup label="💳 Kredit & Utang (utang bertambah, kas aman)">
+              {kredit.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </optgroup>
           </select>
         )}
-        {mode === "tempo" && (
-          <input type="hidden" name="payment_method" value="tempo" />
-        )}
 
-        {/* JATUH TEMPO - WAJIB JIKA TEMPO, OPSIONAL JIKA LUNAS */}
+        {/* JATUH TEMPO — wajib saat TEMPO, opsional saat LUNAS */}
         <div>
           <label style={{ fontSize: '0.75rem', color: '#666', display: 'block', marginBottom: '2px' }}>
-            Jatuh Tempo {mode === "tempo" ? "(Wajib)" : "(Kosongkan jika Lunas)"}
+            Jatuh Tempo {mode === "tempo" ? "(Wajib)" : "(Opsional)"}
           </label>
           <input name="due_date" type="date" required={mode === "tempo"} style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }} />
         </div>

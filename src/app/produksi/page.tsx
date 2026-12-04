@@ -4,6 +4,15 @@ import { catatProduksi } from "./actions";
 import FormProduksi from "@/components/produksi/FormProduksi";
 import { redirect } from "next/navigation";
 
+// Helper format tanggal Indonesia
+function tglID(iso: string | null) {
+  if (!iso) return "-";
+  return new Date(iso).toLocaleString('id-ID', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
+}
+
 export const dynamic = "force-dynamic";
 
 export default async function ProduksiPage() {
@@ -30,7 +39,6 @@ export default async function ProduksiPage() {
     .order("created_at", { ascending: false })
     .limit(20);
 
-  // Ambil nama juru masak & validator (2-query approach, aman tanpa FK constraint)
   const employeeIds = new Set<string>();
   history?.forEach(h => {
     if (h.employee_id) employeeIds.add(h.employee_id);
@@ -46,7 +54,6 @@ export default async function ProduksiPage() {
     (emps || []).forEach(e => { employeeMap[e.id] = e.name; });
   }
 
-  // Ambil nama produk via product_id (karena production_orders belum join products)
   const productIds = new Set<string>();
   history?.forEach(h => { if (h.product_id) productIds.add(h.product_id); });
 
@@ -98,7 +105,7 @@ export default async function ProduksiPage() {
           <tbody>
             {history?.map((h) => (
               <tr key={h.id}>
-                <td>{new Date(h.created_at).toLocaleString('id-ID')}</td>
+                <td>{tglID(h.created_at)}</td>
                 <td>{employeeMap[h.employee_id] || "-"}</td>
                 <td><strong>{productMap[h.product_id] || "-"}</strong></td>
                 <td>{h.qty_produced} pcs</td>
@@ -109,7 +116,7 @@ export default async function ProduksiPage() {
                   }
                 </td>
                 <td>{h.validated_by ? (employeeMap[h.validated_by] || "-") : "-"}</td>
-                <td>{h.validated_at ? new Date(h.validated_at).toLocaleString('id-ID') : "-"}</td>
+                <td>{tglID(h.validated_at)}</td>
               </tr>
             ))}
             {(!history || history.length === 0) && (

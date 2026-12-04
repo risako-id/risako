@@ -24,7 +24,7 @@ export async function bayarHutang(fd: FormData) {
   if (errDebt || !debt) throw new Error("Data hutang tidak ditemukan di toko aktif.");
   if (amount > debt.remaining_amount) throw new Error("Nominal pembayaran melebihi sisa hutang.");
 
-  // 2. Validasi dompet sumber dana: milik toko aktif + tipe asset + aktif
+  // 2. Validasi dompet: milik toko aktif (type asset/liability SAMA-SAMA boleh)
   const { data: account } = await supabaseServer
     .from("cash_accounts")
     .select("id, type")
@@ -32,7 +32,6 @@ export async function bayarHutang(fd: FormData) {
     .eq("store_id", storeId)
     .single();
   if (!account) throw new Error("Dompet tidak ditemukan di toko aktif.");
-  if (account.type !== "asset") throw new Error("Bayar hutang harus pakai dompet kas/bank (aset), bukan kredit.");
 
   // 3. Hitung nilai baru
   const new_paid = Number(debt.paid_amount) + amount;
@@ -57,6 +56,8 @@ export async function bayarHutang(fd: FormData) {
   if (errUpd) throw new Error(errUpd.message);
 
   // 6. Catat uang keluar dari dompet sumber dana
+  //    - asset    => saldo kas berkurang
+  //    - liability => utang internal bertambah (Owner Loan / Kredit BCA)
   await supabaseServer.from("cash_transactions").insert({
     store_id: storeId,
     cash_account_id,

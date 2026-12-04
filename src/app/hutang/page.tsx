@@ -1,13 +1,14 @@
 import { supabaseServer } from "@/lib/supabase-server";
-import { getActiveStoreId } from "@/lib/auth/role";
+import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
 import { bayarHutang } from "./actions";
 import FormBayarHutang from "@/components/hutang/FormBayarHutang";
-import { getCurrentRole } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
 
 function tglID(iso: string | null) {
   if (!iso) return "-";
-  return new Date(iso).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString('id-ID', {
+    day: '2-digit', month: 'short', year: 'numeric'
+  });
 }
 
 export const dynamic = "force-dynamic";
@@ -17,12 +18,12 @@ export default async function HutangPage() {
   if (role !== "owner") redirect("/");
   const storeId = await getActiveStoreId();
 
-  // Bayar hutang pakai dompet ASET aktif milik toko aktif
+  // Tampilkan SEMUA dompet aktif milik toko aktif (tanpa filter type)
+  // Validasi tipe asset dilakukan di actions.ts saat submit
   const { data: cashAccounts } = await supabaseServer
     .from("cash_accounts")
     .select("id, name")
     .eq("store_id", storeId)
-    .eq("type", "asset")
     .eq("is_active", true)
     .order("name");
 

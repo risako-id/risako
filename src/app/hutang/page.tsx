@@ -18,11 +18,10 @@ export default async function HutangPage() {
   if (role !== "owner") redirect("/");
   const storeId = await getActiveStoreId();
 
-  // Tampilkan SEMUA dompet aktif milik toko aktif (tanpa filter type)
-  // Validasi tipe asset dilakukan di actions.ts saat submit
+  // Semua dompet aktif (kas + kredit), boleh dipakai bayar hutang
   const { data: cashAccounts } = await supabaseServer
     .from("cash_accounts")
-    .select("id, name")
+    .select("id, name, type")
     .eq("store_id", storeId)
     .eq("is_active", true)
     .order("name");

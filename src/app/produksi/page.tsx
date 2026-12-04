@@ -25,21 +25,50 @@ export default async function ProduksiPage() {
 
   const { data: history } = await supabaseServer
     .from("production_orders")
-    .select("id, qty_produced, note, created_at, status, products(name), employees(name)")
+    .select("id, qty_produced, note, created_at, status, product_id, employee_id, validated_by, validated_at")
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
-    .limit(10);
+    .limit(20);
+
+  // Ambil nama juru masak & validator (2-query approach, aman tanpa FK constraint)
+  const employeeIds = new Set<string>();
+  history?.forEach(h => {
+    if (h.employee_id) employeeIds.add(h.employee_id);
+    if (h.validated_by) employeeIds.add(h.validated_by);
+  });
+
+  let employeeMap: Record<string, string> = {};
+  if (employeeIds.size > 0) {
+    const { data: emps } = await supabaseServer
+      .from("employees")
+      .select("id, name")
+      .in("id", Array.from(employeeIds));
+    (emps || []).forEach(e => { employeeMap[e.id] = e.name; });
+  }
+
+  // Ambil nama produk via product_id (karena production_orders belum join products)
+  const productIds = new Set<string>();
+  history?.forEach(h => { if (h.product_id) productIds.add(h.product_id); });
+
+  let productMap: Record<string, string> = {};
+  if (productIds.size > 0) {
+    const { data: prods } = await supabaseServer
+      .from("products")
+      .select("id, name")
+      .in("id", Array.from(productIds));
+    (prods || []).forEach(p => { productMap[p.id] = p.name; });
+  }
 
   return (
     <div className="produksi-wrap">
       <style>{`
-        .produksi-wrap { width: 100%; max-width: 900px; margin: 0 auto; }
+        .produksi-wrap { width: 100%; max-width: 1000px; margin: 0 auto; }
         .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
         @media (max-width: 640px) {
           .grid-form { grid-template-columns: 1fr !important; }
           .page-title { font-size: 1.25rem !important; }
           .section-title { font-size: 1.05rem !important; }
-          .resp-table th, .resp-table td { padding: 8px 6px !important; font-size: 0.78rem !important; }
+          .resp-table th, .resp-table td { padding: 8px 6px !important; font-size: 0.75rem !important; }
           .produksi-wrap .card { padding: 12px !important; }
         }
       `}</style>
@@ -52,7 +81,7 @@ export default async function ProduksiPage() {
         currentEmployee={currentEmployee} 
       />
 
-      <h2 className="section-title">Riwayat Produksi Terakhir</h2>
+      <h2 className="section-title">Riwayat Produksi</h2>
       <div className="card table-scroll" style={{ padding: 0 }}>
         <table className="resp-table">
           <thead>
@@ -62,14 +91,16 @@ export default async function ProduksiPage() {
               <th>Produk</th>
               <th>Jumlah</th>
               <th>Status</th>
+              <th>Divalidasi Oleh</th>
+              <th>Tgl Validasi</th>
             </tr>
           </thead>
           <tbody>
             {history?.map((h) => (
               <tr key={h.id}>
                 <td>{new Date(h.created_at).toLocaleString('id-ID')}</td>
-                <td>{(h.employees as any)?.name || "-"}</td>
-                <td><strong>{(h.products as any)?.name}</strong></td>
+                <td>{employeeMap[h.employee_id] || "-"}</td>
+                <td><strong>{productMap[h.product_id] || "-"}</strong></td>
                 <td>{h.qty_produced} pcs</td>
                 <td>
                   {h.status === 'pending' ? 
@@ -77,10 +108,12 @@ export default async function ProduksiPage() {
                     <span style={{ color: '#2e7d32', fontWeight: 'bold' }}>Validated</span>
                   }
                 </td>
+                <td>{h.validated_by ? (employeeMap[h.validated_by] || "-") : "-"}</td>
+                <td>{h.validated_at ? new Date(h.validated_at).toLocaleString('id-ID') : "-"}</td>
               </tr>
             ))}
             {(!history || history.length === 0) && (
-              <tr><td colSpan={5} style={{ textAlign: 'center', color: '#888' }}>Belum ada riwayat produksi.</td></tr>
+              <tr><td colSpan={7} style={{ textAlign: 'center', color: '#888' }}>Belum ada riwayat produksi.</td></tr>
             )}
           </tbody>
         </table>

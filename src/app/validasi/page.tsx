@@ -11,12 +11,13 @@ export default async function ValidasiPage() {
   if (role !== "owner" && role !== "penjualan") redirect("/");
   const storeId = await getActiveStoreId();
 
+  // Owner + Penjualan bisa validasi (owner boleh validasi diri sendiri)
   const { data: penjualData } = await supabaseServer
     .from("employees")
     .select("id, name")
     .eq("store_id", storeId)
-    .eq("role", "penjualan");
-  
+    .in("role", ["penjualan", "owner"]);
+
   const { data: pendingProductions } = await supabaseServer
     .from("production_orders")
     .select("id, qty_produced, note, created_at, products(name)")
@@ -32,7 +33,6 @@ export default async function ValidasiPage() {
         @media (max-width: 640px) {
           .grid-form { grid-template-columns: 1fr !important; }
           .page-title { font-size: 1.25rem !important; }
-          .section-title { font-size: 1.05rem !important; }
           .resp-table th, .resp-table td { padding: 8px 6px !important; font-size: 0.78rem !important; }
           .validasi-wrap .card { padding: 12px !important; }
         }
@@ -60,10 +60,10 @@ export default async function ValidasiPage() {
                 <td>{p.qty_produced} pcs</td>
                 <td>{p.note || "-"}</td>
                 <td>
-                  <FormValidasi 
-                    production_id={p.id} 
-                    penjualList={penjualData || []} 
-                    action={validasiProduksi} 
+                  <FormValidasi
+                    production_id={p.id}
+                    penjualList={penjualData || []}
+                    action={validasiProduksi}
                   />
                 </td>
               </tr>

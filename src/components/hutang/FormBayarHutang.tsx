@@ -4,10 +4,13 @@ import { useState } from "react";
 export default function FormBayarHutang({ action, debt, cashAccounts }: {
   action: (fd: FormData) => void,
   debt: any,
-  cashAccounts: any[]
+  cashAccounts: any[]   // { id, name, type }
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [amount, setAmount] = useState(Number(debt.remaining_amount));
+
+  const kas = cashAccounts.filter(a => a.type !== "liability");
+  const kredit = cashAccounts.filter(a => a.type === "liability");
 
   return (
     <>
@@ -30,10 +33,15 @@ export default function FormBayarHutang({ action, debt, cashAccounts }: {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '4px', color: '#666' }}>Sumber Dana (Kas/Bank)</label>
+                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '4px', color: '#666' }}>Sumber Dana Pembayaran</label>
                   <select name="cash_account_id" required style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}>
                     <option value="">-- Pilih Dompet --</option>
-                    {cashAccounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    <optgroup label="💵 Kas & Bank (saldo berkurang)">
+                      {kas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </optgroup>
+                    <optgroup label="💳 Kredit & Utang (utang bertambah)">
+                      {kredit.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </optgroup>
                   </select>
                 </div>
 

@@ -29,21 +29,15 @@ export async function simpanResepBahan(fd: FormData) {
   const storeId = await getActiveStoreId();
   await assertSkuOwned(sku_id, storeId);
 
-  // Ambil product_id dari SKU (untuk kolom NOT NULL lama)
-  const { data: sku } = await supabaseServer
-    .from("skus").select("product_id")
-    .eq("id", sku_id).single();
-  if (!sku?.product_id) throw new Error("SKU tidak punya product_id.");
-
   const inserts = [];
   for (let i = 0; i < raw_material_ids.length; i++) {
     const rm_id = String(raw_material_ids[i]);
     const qty = Number(quantities[i] || 0);
     if (rm_id && qty > 0) {
       await assertRawMaterialOwned(rm_id, storeId);
+      // Insert hanya sku_id, tidak perlu product_id lagi
       inserts.push({ 
         sku_id, 
-        product_id: sku.product_id, // <-- TAMBAH INI
         raw_material_id: rm_id, 
         quantity_needed: qty, 
         store_id: storeId 

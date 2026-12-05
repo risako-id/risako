@@ -6,6 +6,18 @@ import { supabaseServer } from "@/lib/supabase-server";
 const FACE_THRESHOLD = 0.6;
 const SESSION_MINUTES = 5;
 
+type ActionResult = {
+  ok: boolean;
+  message: string;
+  expired?: boolean;
+  token?: string;
+  name?: string;
+  label?: string;
+  skus?: any[];
+  raws?: any[];
+  history?: any[];
+};
+
 function dist(a: number[], b: number[]) {
   let s = 0;
   for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; }
@@ -28,7 +40,7 @@ async function todayAttendance(employeeId: string) {
   return data || null;
 }
 
-export async function masukProduksi(descriptor: number[]) {
+export async function masukProduksi(descriptor: number[]): Promise<ActionResult> {
   const storeId = await storeIdFromCookie();
   if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
   if (!descriptor || descriptor.length !== 128) return { ok: false, message: "Descriptor tidak valid." };
@@ -67,7 +79,7 @@ export async function masukProduksi(descriptor: number[]) {
     .single();
   if (error) return { ok: false, message: error.message };
 
-  return { ok: true, token: ses.id, name: best.name, label: div?.label || "Produksi" };
+  return { ok: true, message: "", token: ses.id, name: best.name, label: div?.label || "Produksi" };
 }
 
 async function requireSession(token: string) {
@@ -95,10 +107,10 @@ async function requireSession(token: string) {
   }
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
   await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);
-  return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name, label: div?.label || "Produksi" };
+  return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name as string, label: (div?.label || "Produksi") as string };
 }
 
-export async function getMenuProduksi(token: string) {
+export async function getMenuProduksi(token: string): Promise<ActionResult> {
   const s = await requireSession(token);
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
   const [{ data: skus }, { data: raws }, { data: history }] = await Promise.all([
@@ -110,10 +122,10 @@ export async function getMenuProduksi(token: string) {
       .order("created_at", { ascending: false })
       .limit(10),
   ]);
-  return { ok: true, name: s.name, label: s.label, skus: skus || [], raws: raws || [], history: history || [] };
+  return { ok: true, message: "", name: s.name, label: s.label, skus: skus || [], raws: raws || [], history: history || [] };
 }
 
-export async function laporProduksiKiosk(token: string, skuId: string, qty: number, note: string) {
+export async function laporProduksiKiosk(token: string, skuId: string, qty: number, note: string): Promise<ActionResult> {
   const s = await requireSession(token);
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
   if (!skuId) return { ok: false, message: "Pilih produk." };
@@ -133,10 +145,10 @@ export async function laporProduksiKiosk(token: string, skuId: string, qty: numb
   revalidatePath("/kiosk/produksi");
   revalidatePath("/produksi");
   revalidatePath("/validasi");
-  return { ok: true };
+  return { ok: true, message: "" };
 }
 
-export async function selesaiSesi(token: string) {
+export async function selesaiSesi(token: string): Promise<ActionResult> {
   if (token) await supabaseServer.from("kiosk_sessions").delete().eq("id", token);
-  return { ok: true };
+  return { ok: true, message: "" };
 }

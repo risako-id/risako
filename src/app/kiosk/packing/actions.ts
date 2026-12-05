@@ -63,11 +63,20 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
   if (!best || bd > FACE_THRESHOLD) return { ok: false, message: "Wajah tidak dikenali." };
 
   const div = best.divisions as any;
-  if (div?.base_role !== "penjualan") return { ok: false, message: `${best.name} bukan divisi penjualan/packing.` };
+  const baseRole = div?.base_role as string | undefined;
+  const isOwner = baseRole === "owner";
 
-  const att = await todayAttendance(best.id);
-  if (!att || !att.clock_in || att.clock_out) {
-    return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
+  // [PERBAIKAN] owner bebas masuk; role lain tetap harus penjualan/packing
+  if (!isOwner && baseRole !== "penjualan") {
+    return { ok: false, message: `${best.name} bukan divisi penjualan/packing.` };
+  }
+
+  // [PERBAIKAN] owner tidak diblokir oleh cek absen (biar bisa testing kiosk)
+  if (!isOwner) {
+    const att = await todayAttendance(best.id);
+    if (!att || !att.clock_in || att.clock_out) {
+      return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
+    }
   }
 
   await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "packing");
@@ -97,14 +106,22 @@ async function requireSession(token: string) {
     return null;
   }
   if (ses.scope !== "packing") return null;
+
   const emp = ses.employees as any;
   const div = emp?.divisions as any;
-  if (div?.base_role !== "penjualan") return null;
-  const att = await todayAttendance(ses.employee_id);
-  if (!att || !att.clock_in || att.clock_out) {
-    await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
-    return null;
+  const baseRole = div?.base_role as string | undefined;
+  const isOwner = baseRole === "owner";
+
+  // [PERBAIKAN] aturan sama seperti masukPacking
+  if (!isOwner && baseRole !== "penjualan") return null;
+  if (!isOwner) {
+    const att = await todayAttendance(ses.employee_id);
+    if (!att || !att.clock_in || att.clock_out) {
+      await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
+      return null;
+    }
   }
+
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
   await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);
   return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name as string, label: (div?.label || "Penjualan") as string };

@@ -29,24 +29,15 @@ export default async function KioskHome() {
     );
   }
 
-  const tile = (href: string | null, emoji: string, label: string, sub: string) =>
-    href ? (
-      <Link href={href} style={{ textDecoration: "none", color: "inherit", flex: 1, minWidth: 150 }}>
-        <div className="card" style={{ padding: 24, textAlign: "center", cursor: "pointer" }}>
-          <div style={{ fontSize: "3rem" }}>{emoji}</div>
-          <div style={{ fontWeight: "bold", fontSize: "1.1rem", marginTop: 8 }}>{label}</div>
-          <div style={{ color: "#666", fontSize: "0.8rem" }}>{sub}</div>
-        </div>
-      </Link>
-    ) : (
-      <div style={{ flex: 1, minWidth: 150, opacity: 0.45 }}>
-        <div className="card" style={{ padding: 24, textAlign: "center" }}>
-          <div style={{ fontSize: "3rem" }}>{emoji}</div>
-          <div style={{ fontWeight: "bold", fontSize: "1.1rem", marginTop: 8 }}>{label}</div>
-          <div style={{ color: "#666", fontSize: "0.8rem" }}>{sub}</div>
-        </div>
+  const tile = (href: string, emoji: string, label: string, sub: string) => (
+    <Link href={href} style={{ textDecoration: "none", color: "inherit", flex: 1, minWidth: 150 }}>
+      <div className="card" style={{ padding: 24, textAlign: "center", cursor: "pointer" }}>
+        <div style={{ fontSize: "3rem" }}>{emoji}</div>
+        <div style={{ fontWeight: "bold", fontSize: "1.1rem", marginTop: 8 }}>{label}</div>
+        <div style={{ color: "#666", fontSize: "0.8rem" }}>{sub}</div>
       </div>
-    );
+    </Link>
+  );
 
   return (
     <div style={{ maxWidth: 760, margin: "0 auto", padding: "24px 16px" }}>
@@ -55,7 +46,7 @@ export default async function KioskHome() {
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 24 }}>
         {tile("/kiosk/absen", "🕐", "Absen", "Wajah saja")}
         {tile("/kiosk/produksi", "🍳", "Produksi", "Lapor & stok bahan")}
-        {tile(null, "📦", "Packing", "Segera (Fase C)")}
+        {tile("/kiosk/packing", "📦", "Packing", "Validasi & stok jadi")}
       </div>
     </div>
   );

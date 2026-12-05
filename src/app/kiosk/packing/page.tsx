@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { masukPacking, getMenuPacking, validasiKiosk, selesaiSesiPacking } from "./actions";
 // ^ kalau file actions kamu bukan di folder ini, sesuaikan path import-nya
 
-const MODEL_URL = "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/weights";
+const MODEL_URL = "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js/master/weights";
 const SCRIPT_URL = "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js";
 
 const kartu: CSSProperties = { background: "#1e293b", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 8 };

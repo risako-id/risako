@@ -126,7 +126,19 @@ export default function Sidebar({ role, storeName }: { role: string | null; stor
           {/* MENU KHUSUS OWNER */}
           {isOwner && (
             <>
-              <Link href="/karyawan" style={linkStyle("/karyawan")}>👥 Karyawan</Link>
+              {/* GRUP KARYAWAN (dropdown) */}
+              <div onClick={() => toggleMenu('karyawan')} style={groupTitleStyle(['/karyawan', '/enroll', '/rekap-absen', '/kiosk'])}>
+                <span>👥 Karyawan</span>
+                <span>{openMenus.includes('karyawan') ? '▼' : '▶'}</span>
+              </div>
+              {openMenus.includes('karyawan') && (
+                <div style={{ marginBottom: '5px' }}>
+                  <Link href="/karyawan" style={subLinkStyle("/karyawan")}>Daftar Karyawan</Link>
+                  <Link href="/enroll" style={subLinkStyle("/enroll")}>Enrollment Wajah</Link>
+                  <Link href="/rekap-absen" style={subLinkStyle("/rekap-absen")}>Rekap Absensi</Link>
+                  <Link href="/kiosk" style={subLinkStyle("/kiosk")}>Buka Kiosk</Link>
+                </div>
+              )}
               
               <div onClick={() => toggleMenu('keuangan')} style={groupTitleStyle(['/keuangan', '/payroll', '/laporan', '/dompet', '/hutang'])}>
                 <span>💰 Keuangan</span>

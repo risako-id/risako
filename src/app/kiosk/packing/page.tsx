@@ -2,6 +2,7 @@
 
 // =====================================================
 // File: src/app/kiosk/packing/page.tsx
+// TIMPA seluruh isi lama dengan kode ini.
 // JANGAN ada "export" selain "export default" di file ini!
 // Semua server action tetap di actions.ts.
 // =====================================================
@@ -10,8 +11,22 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { masukPacking, getMenuPacking, validasiKiosk, selesaiSesiPacking } from "./actions";
 // ^ kalau file actions kamu bukan di folder ini, sesuaikan path import-nya
 
-const MODEL_URL = "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js/master/weights";
 const SCRIPT_URL = "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js";
+
+const MODEL_URLS = [
+  "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js/weights",
+  "https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights",
+];
+
+async function pilihModelUrl(): Promise<string> {
+  for (const url of MODEL_URLS) {
+    try {
+      const r = await fetch(url + "/face_landmark_68_model-weights_manifest.json", { method: "HEAD" });
+      if (r.ok) return url;
+    } catch {}
+  }
+  return MODEL_URLS[0];
+}
 
 const kartu: CSSProperties = { background: "#1e293b", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 8 };
 const input: CSSProperties = { padding: "10px 12px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#fff" };
@@ -62,6 +77,7 @@ export default function PageKioskPacking() {
 
         setStatus("Memuat model AI...");
         const faceapi = await muatScriptFaceApi();
+        const MODEL_URL = await pilihModelUrl();
         await Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),

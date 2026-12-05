@@ -1,40 +1,68 @@
 "use server";
-import crypto from "crypto";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
 
-function hashPin(pin: string) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(pin, salt, 64).toString("hex");
-  return `${salt}:${hash}`;
-}
-
-export async function simpanEnroll(employeeId: string, embedding: number[], pin: string) {
-  const role = await getCurrentRole();
-  if (role !== "owner") throw new Error("Hanya owner yang boleh melakukan enrollment.");
-
-  const storeId = await getActiveStoreId();
-
-  const { data: emp } = await supabaseServer
+async function assertOwned(id: string, storeId: string) {
+  const { data } = await supabaseServer
     .from("employees")
     .select("id")
-    .eq("id", employeeId)
+    .eq("id", id)
     .eq("store_id", storeId)
-    .single();
-  if (!emp) throw new Error("Karyawan tidak ditemukan di toko aktif.");
+    .maybeSingle();
+  if (!data) throw new Error("Karyawan tidak ditemukan di toko aktif.");
+}
 
-  if (!/^\d{4,6}$/.test(pin)) throw new Error("PIN harus 4-6 digit angka.");
-  if (!embedding || embedding.length !== 128) throw new Error("Embedding wajah tidak valid (harus 128 angka).");
+export async function simpanWajah(employeeId: string, embedding: number[]) {
+  try {
+    const role = await getCurrentRole();
+    if (role !== "owner") return { error: "Hanya owner yang boleh melakukan enrollment." };
+    const storeId = await getActiveStoreId();
+    await assertOwned(employeeId, storeId);
+    if (!embedding || embedding.length !== 128) {
+      return { error: "Embedding wajah tidak valid (harus 128 angka)." };
+    }
+    const { error } = await supabaseServer
+      .from("employees")
+      .update({ face_embedding: JSON.stringify(embedding) })
+      .eq("id", employeeId);
+    if (error) return { error: error.message };
+    revalidatePath("/enroll");
+    revalidatePath("/kiosk/absen");
+    return { success: true };
+  } catch (e: any) {
+    return { error: e.message };
+  }
+}
 
-  const pin_hash = hashPin(pin);
+export async function hapusWajah(employeeId: string) {
+  try {
+    const role = await getCurrentRole();
+    if (role !== "owner") return { error: "Hanya owner yang boleh mengubah enrollment." };
+    const storeId = await getActiveStoreId();
+    await assertOwned(employeeId, storeId);
 
-  const { error } = await supabaseServer
-    .from("employees")
-    .update({ face_embedding: JSON.stringify(embedding), pin_hash })
-    .eq("id", employeeId);
-  if (error) throw new Error(error.message);
+    const { data: emp } = await supabaseServer
+      .from("employees")
+      .select("face_embedding")
+      .eq("id", employeeId)
+      .single();
+    let previous: number[] | null = null;
+    try {
+      previous = emp?.face_embedding ? JSON.parse(emp.face_embedding) : null;
+    } catch {
+      previous = null;
+    }
 
-  revalidatePath("/enroll");
-  revalidatePath("/karyawan");
+    const { error } = await supabaseServer
+      .from("employees")
+      .update({ face_embedding: null })
+      .eq("id", employeeId);
+    if (error) return { error: error.message };
+    revalidatePath("/enroll");
+    revalidatePath("/kiosk/absen");
+    return { success: true, previous };
+  } catch (e: any) {
+    return { error: e.message };
+  }
 }

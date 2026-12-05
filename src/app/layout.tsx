@@ -20,20 +20,26 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       .eq("email", user.email)
       .single();
 
-    role = emp?.role || "owner";
-
     let storeId: string | null = emp?.store_id || null;
     if (emp?.role === "owner") {
       const cookieStore = await cookies();
       storeId = cookieStore.get("active_store_id")?.value || storeId;
     }
 
+    let baseRole = emp?.role || "owner";
+    if (emp?.role && storeId) {
+      const { data: div } = await supabaseServer
+        .from("divisions")
+        .select("base_role")
+        .eq("store_id", storeId)
+        .eq("key", emp.role)
+        .maybeSingle();
+      if (div?.base_role) baseRole = div.base_role;
+    }
+    role = baseRole;
+
     if (storeId) {
-      const { data: store } = await supabaseServer
-        .from("stores")
-        .select("name")
-        .eq("id", storeId)
-        .single();
+      const { data: store } = await supabaseServer.from("stores").select("name").eq("id", storeId).single();
       storeName = store?.name || null;
     }
   }
@@ -42,9 +48,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="id">
       <body>
         <Sidebar role={role} storeName={storeName} />
-        <div className="main-content">
-          {children}
-        </div>
+        <div className="main-content">{children}</div>
       </body>
     </html>
   );

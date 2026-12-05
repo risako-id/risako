@@ -10,25 +10,25 @@ export default async function EnrollPage() {
   if (role !== "owner") redirect("/");
   const storeId = await getActiveStoreId();
 
-  const { data: emps } = await supabaseServer
+  const { data } = await supabaseServer
     .from("employees")
-    .select("id, name, role, face_embedding, pin_hash")
+    .select("id, name, role, face_embedding")
     .eq("store_id", storeId)
     .order("name");
 
-  const employees = (emps || []).map(e => ({
+  const employees = (data || []).map((e) => ({
     id: e.id,
     name: e.name,
     role: e.role,
     hasFace: !!e.face_embedding,
-    hasPin: !!e.pin_hash,
   }));
 
   return (
-    <div style={{ maxWidth: 900, margin: '0 auto', padding: '0 12px' }}>
-      <h1>Enrollment Wajah & PIN</h1>
-      <p style={{ color: '#666' }}>
-        Daftarkan wajah + PIN tiap karyawan sekali saja. <strong>Tidak ada foto yang disimpan</strong> — hanya "sidik jari wajah" (128 angka).
+    <div style={{ maxWidth: 960, margin: "0 auto", padding: "0 12px" }}>
+      <h1>Enrollment Wajah</h1>
+      <p style={{ color: "#666", marginTop: -6 }}>
+        Daftarkan wajah karyawan untuk absen & submit kiosk. Tidak ada foto yang disimpan — hanya
+        &ldquo;sidik jari wajah&rdquo; (128 angka). PIN tidak digunakan.
       </p>
       <EnrollPanel employees={employees} />
     </div>

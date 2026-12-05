@@ -45,12 +45,33 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
   if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
   if (!descriptor || descriptor.length !== 128) return { ok: false, message: "Descriptor tidak valid." };
 
-  const { data: emps } = await supabaseServer
+  const { data: emps, error } = await supabaseServer
     .from("employees")
     .select("id, name, role, face_embedding, divisions(base_role, label)")
     .eq("store_id", storeId)
     .not("face_embedding", "is", null);
-  if (!emps || emps.length === 0) return { ok: false, message: "Belum ada enrollment wajah." };
+
+  // [DIAGNOSTIK] kalau query error, tampilkan error aslinya
+  if (error) return { ok: false, message: "Query enrollment gagal: " + error.message };
+
+  if (!emps || emps.length === 0) {
+    const { count: totalStore } = await supabaseServer
+      .from("employees")
+      .select("id", { count: "exact", head: true })
+      .eq("store_id", storeId);
+    const { count: totalEmbed } = await supabaseServer
+      .from("employees")
+      .select("id", { count: "exact", head: true })
+      .not("face_embedding", "is", null);
+    return {
+      ok: false,
+      message:
+        `Enrollment tidak ketemu. ` +
+        `Karyawan di store kiosk ini: ${totalStore ?? 0}. ` +
+        `Karyawan punya face_embedding (semua store): ${totalEmbed ?? 0}. ` +
+        `store_id kiosk: ${storeId}.`,
+    };
+  }
 
   let best: any = null;
   let bd = Infinity;
@@ -60,7 +81,9 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
       if (d < bd) { bd = d; best = e; }
     } catch {}
   }
-  if (!best || bd > FACE_THRESHOLD) return { ok: false, message: "Wajah tidak dikenali." };
+  if (!best || bd > FACE_THRESHOLD) {
+    return { ok: false, message: `Wajah tidak dikenali (jarak terdekat: ${bd === Infinity ? "-" : bd.toFixed(3)}).` };
+  }
 
   const div = best.divisions as any;
   const baseRole = div?.base_role as string | undefined;
@@ -71,7 +94,7 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
     return { ok: false, message: `${best.name} bukan divisi penjualan/packing.` };
   }
 
-  // [PERBAIKAN] owner tidak diblokir oleh cek absen (biar bisa testing kiosk)
+  // [PERBAIKAN] owner tidak diblokir cek absen (biar bisa testing kiosk)
   if (!isOwner) {
     const att = await todayAttendance(best.id);
     if (!att || !att.clock_in || att.clock_out) {
@@ -81,12 +104,12 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
 
   await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "packing");
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
-  const { data: ses, error } = await supabaseServer
+  const { data: ses, error: errSes } = await supabaseServer
     .from("kiosk_sessions")
     .insert({ store_id: storeId, employee_id: best.id, scope: "packing", expires_at: expires })
     .select("id")
     .single();
-  if (error) return { ok: false, message: error.message };
+  if (errSes) return { ok: false, message: errSes.message };
 
   return { ok: true, message: "", token: ses.id, name: best.name, label: div?.label || "Penjualan" };
 }

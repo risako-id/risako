@@ -8,7 +8,7 @@ type Row = { id: string; name: string; role: string; label: string; base_role: s
 type Division = { id: string; key: string; label: string };
 type Toast = { msg: string; type: "ok" | "err" } | null;
 
-export default function TabelKaryawan({ rows, divisions }: { rows: Row[]; divisions: Division[] }) {
+export default function TabelKaryawan({ rows, divisions, onAdd }: { rows: Row[]; divisions: Division[]; onAdd?: () => void }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -69,10 +69,13 @@ export default function TabelKaryawan({ rows, divisions }: { rows: Row[]; divisi
     <div className="card kry-card" style={{ padding: 0, overflow: "hidden" }}>
       <style>{`
         .kry-card { border-top:3px solid #6a1b9a; }
-        .kry-toolbar { display:flex; gap:10px; flex-wrap:wrap; padding:14px 16px; background:linear-gradient(90deg,#f6f2fb,#fdfbff); border-bottom:1px solid #ece8f3; }
+        .kry-toolbar { display:flex; gap:10px; flex-wrap:wrap; padding:14px 16px; background:linear-gradient(90deg,#f6f2fb,#fdfbff); border-bottom:1px solid #ece8f3; align-items:center; }
         .kry-toolbar input,.kry-toolbar select { padding:8px 10px; border:1px solid #d8d5e0; border-radius:6px; font-size:0.85rem; background:#fff; color:#241f31; outline:none; }
         .kry-toolbar input:focus,.kry-toolbar select:focus { border-color:#6a1b9a; box-shadow:0 0 0 3px rgba(106,27,154,.15); }
         .kry-toolbar input { flex:1; min-width:160px; }
+        .kry-add { padding:8px 14px; border:none; border-radius:8px; cursor:pointer; color:#fff; font-weight:800; font-size:0.82rem; background:linear-gradient(120deg,#6a1b9a,#4527a0); box-shadow:0 6px 16px rgba(106,27,154,.3); transition:filter .12s, transform .06s; white-space:nowrap; }
+        .kry-add:hover { filter:brightness(1.12); }
+        .kry-add:active { transform:scale(.97); }
         .kry-count { align-self:center; font-size:0.78rem; color:#6a1b9a; font-weight:700; background:#efe7f7; padding:4px 10px; border-radius:999px; }
         .kry-scroll { overflow-x:auto; }
         .kry-scroll::-webkit-scrollbar { height:8px; }
@@ -114,6 +117,7 @@ export default function TabelKaryawan({ rows, divisions }: { rows: Row[]; divisi
           <option value="name">Nama A–Z</option><option value="name_desc">Nama Z–A</option><option value="role">Divisi</option>
         </select>
         <span className="kry-count">{visible.length} / {rows.length}</span>
+        {onAdd && <button className="kry-add" onClick={onAdd}>＋ Tambah</button>}
       </div>
 
       <div className="kry-scroll">

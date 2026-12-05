@@ -63,11 +63,17 @@ export async function masukProduksi(descriptor: number[]): Promise<ActionResult>
   if (!best || bd > FACE_THRESHOLD) return { ok: false, message: "Wajah tidak dikenali." };
 
   const div = best.divisions as any;
-  if (div?.base_role !== "produksi") return { ok: false, message: `${best.name} bukan divisi produksi.` };
+  const base = div?.base_role;
+  const isOwner = base === "owner";
+  if (base !== "produksi" && !isOwner) {
+    return { ok: false, message: `${best.name} bukan divisi produksi.` };
+  }
 
-  const att = await todayAttendance(best.id);
-  if (!att || !att.clock_in || att.clock_out) {
-    return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
+  if (!isOwner) {
+    const att = await todayAttendance(best.id);
+    if (!att || !att.clock_in || att.clock_out) {
+      return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
+    }
   }
 
   await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "produksi");
@@ -99,11 +105,15 @@ async function requireSession(token: string) {
   if (ses.scope !== "produksi") return null;
   const emp = ses.employees as any;
   const div = emp?.divisions as any;
-  if (div?.base_role !== "produksi") return null;
-  const att = await todayAttendance(ses.employee_id);
-  if (!att || !att.clock_in || att.clock_out) {
-    await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
-    return null;
+  const base = div?.base_role;
+  const isOwner = base === "owner";
+  if (base !== "produksi" && !isOwner) return null;
+  if (!isOwner) {
+    const att = await todayAttendance(ses.employee_id);
+    if (!att || !att.clock_in || att.clock_out) {
+      await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
+      return null;
+    }
   }
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
   await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);

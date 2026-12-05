@@ -1,10 +1,7 @@
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
-import { tambahKaryawan } from "./actions";
-import FormKaryawan from "@/components/karyawan/FormKaryawan";
-import TabelKaryawan from "@/components/karyawan/TabelKaryawan";
-import DivisiPanel from "@/components/karyawan/DivisiPanel";
+import KaryawanWorkspace from "@/components/karyawan/KaryawanWorkspace";
 
 export const dynamic = "force-dynamic";
 
@@ -44,14 +41,11 @@ export default async function KaryawanPage() {
 
   return (
     <div style={{ maxWidth: 960, margin: "0 auto", padding: "0 12px" }}>
-      <h1>Karyawan & Divisi</h1>
-      <p style={{ color: "#666", marginTop: -6 }}>
-        Tarif komisi ditetapkan per divisi, bukan per karyawan. Ubah divisi karyawan tidak memerlukan enroll ulang.
+      <h1 style={{ marginBottom: 4 }}>Karyawan & Divisi</h1>
+      <p style={{ color: "#666", marginTop: 0, marginBottom: 18 }}>
+        Tarif komisi ditetapkan per divisi. Ganti divisi karyawan tidak memerlukan enroll ulang.
       </p>
-      <FormKaryawan action={tambahKaryawan} divisions={divisions} />
-      <DivisiPanel divisions={divisions} />
-      <h2 style={{ marginTop: 28 }}>Daftar Karyawan</h2>
-      <TabelKaryawan rows={rows} divisions={divisions} />
+      <KaryawanWorkspace rows={rows} divisions={divisions} />
     </div>
   );
 }

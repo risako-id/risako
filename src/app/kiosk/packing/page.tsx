@@ -1,158 +1,243 @@
-"use server";
-import { cookies } from "next/headers";
-import { revalidatePath } from "next/cache";
-import { supabaseServer } from "@/lib/supabase-server";
-import { applyValidasi } from "@/lib/validasi";
+"use client";
 
-const FACE_THRESHOLD = 0.6;
-const SESSION_MINUTES = 5;
+// =====================================================
+// File: src/app/kiosk/packing/page.tsx
+// JANGAN ada "export" selain "export default" di file ini!
+// Semua server action tetap di actions.ts.
+// =====================================================
 
-type ActionResult = {
-  ok: boolean;
-  message: string;
-  expired?: boolean;
-  token?: string;
-  name?: string;
-  label?: string;
-  pending?: any[];
-  skus?: any[];
-};
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { masukPacking, getMenuPacking, validasiKiosk, selesaiSesiPacking } from "./actions";
+// ^ kalau file actions kamu bukan di folder ini, sesuaikan path import-nya
 
-function dist(a: number[], b: number[]) {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; }
-  return Math.sqrt(s);
+const MODEL_URL = "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/weights";
+const SCRIPT_URL = "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js";
+
+const kartu: CSSProperties = { background: "#1e293b", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 8 };
+const input: CSSProperties = { padding: "10px 12px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#fff" };
+const tombol: CSSProperties = { padding: "12px 20px", borderRadius: 8, border: "none", background: "#22c55e", color: "#fff", fontWeight: 700, cursor: "pointer" };
+const tombolNonaktif: CSSProperties = { ...tombol, background: "#475569", cursor: "not-allowed" };
+
+function muatScriptFaceApi(): Promise<any> {
+  return new Promise((resolve, reject) => {
+    if ((window as any).faceapi) return resolve((window as any).faceapi);
+    const script = document.createElement("script");
+    script.src = SCRIPT_URL;
+    script.onload = () => resolve((window as any).faceapi);
+    script.onerror = () => reject(new Error("Gagal memuat script face-api.js"));
+    document.head.appendChild(script);
+  });
 }
 
-async function storeIdFromCookie(): Promise<string | null> {
-  const cs = await cookies();
-  return cs.get("kiosk_store")?.value || null;
-}
+export default function PageKioskPacking() {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const faceapiRef = useRef<any>(null);
 
-async function todayAttendance(employeeId: string) {
-  const today = new Date().toISOString().slice(0, 10);
-  const { data } = await supabaseServer
-    .from("attendances")
-    .select("id, clock_in, clock_out")
-    .eq("employee_id", employeeId)
-    .eq("date", today)
-    .maybeSingle();
-  return data || null;
-}
+  const [status, setStatus] = useState("Menyiapkan kamera...");
+  const [jumlahWajah, setJumlahWajah] = useState(0);
+  const [pesan, setPesan] = useState("");
+  const [busy, setBusy] = useState(false);
 
-export async function masukPacking(descriptor: number[]): Promise<ActionResult> {
-  const storeId = await storeIdFromCookie();
-  if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
-  if (!descriptor || descriptor.length !== 128) return { ok: false, message: "Descriptor tidak valid." };
+  const [token, setToken] = useState<string | null>(null);
+  const [nama, setNama] = useState("");
+  const [label, setLabel] = useState("");
+  const [pending, setPending] = useState<any[]>([]);
+  const [skus, setSkus] = useState<any[]>([]);
 
-  const { data: emps } = await supabaseServer
-    .from("employees")
-    .select("id, name, role, face_embedding, divisions(base_role, label)")
-    .eq("store_id", storeId)
-    .not("face_embedding", "is", null);
-  if (!emps || emps.length === 0) return { ok: false, message: "Belum ada enrollment wajah." };
+  const [pilihProduksi, setPilihProduksi] = useState("");
+  const [wasteQty, setWasteQty] = useState("0");
+  const [wasteReason, setWasteReason] = useState("");
 
-  let best: any = null;
-  let bd = Infinity;
-  for (const e of emps) {
+  useEffect(() => {
+    let berhenti = false;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    async function mulai() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        if (berhenti || !videoRef.current) return;
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+
+        setStatus("Memuat model AI...");
+        const faceapi = await muatScriptFaceApi();
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        ]);
+        if (berhenti) return;
+        faceapiRef.current = faceapi;
+        setStatus("Arahkan wajah ke kamera, lalu tekan tombol verifikasi.");
+
+        intervalId = setInterval(async () => {
+          const video = videoRef.current;
+          const canvas = canvasRef.current;
+          if (!video || !canvas || video.readyState !== 4 || !faceapiRef.current) return;
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          const deteksi = await faceapiRef.current.detectAllFaces(
+            video,
+            new faceapiRef.current.TinyFaceDetectorOptions()
+          );
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            faceapiRef.current.draw.drawDetections(canvas, deteksi);
+          }
+          setJumlahWajah(deteksi.length);
+        }, 150);
+      } catch (err) {
+        setStatus("Gagal: " + (err instanceof Error ? err.message : String(err)));
+      }
+    }
+
+    mulai();
+    return () => {
+      berhenti = true;
+      if (intervalId !== null) clearInterval(intervalId);
+      (videoRef.current?.srcObject as MediaStream | null)?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const muatMenu = useCallback(async (t: string) => {
+    const res = await getMenuPacking(t);
+    if (!res.ok) {
+      setToken(null);
+      setPesan(res.message);
+      return;
+    }
+    setNama(res.name || "");
+    setLabel(res.label || "");
+    setPending(res.pending || []);
+    setSkus(res.skus || []);
+  }, []);
+
+  async function verifikasiWajah() {
+    if (!faceapiRef.current || !videoRef.current) return;
+    setBusy(true);
+    setPesan("");
     try {
-      const d = dist(JSON.parse(e.face_embedding), descriptor);
-      if (d < bd) { bd = d; best = e; }
-    } catch {}
-  }
-  if (!best || bd > FACE_THRESHOLD) return { ok: false, message: "Wajah tidak dikenali." };
-
-  const div = best.divisions as any;
-  const base = div?.base_role;
-  const isOwner = base === "owner";
-  if (base !== "penjualan" && !isOwner) {
-    return { ok: false, message: `${best.name} bukan divisi penjualan/packing.` };
-  }
-
-  if (!isOwner) {
-    const att = await todayAttendance(best.id);
-    if (!att || !att.clock_in || att.clock_out) {
-      return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
+      const det = await faceapiRef.current
+        .detectSingleFace(videoRef.current, new faceapiRef.current.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+      if (!det) {
+        setPesan("Wajah tidak terlihat jelas. Coba lagi.");
+        return;
+      }
+      const descriptor: number[] = Array.from(det.descriptor as Float32Array);
+      const res = await masukPacking(descriptor);
+      if (!res.ok || !res.token) {
+        setPesan(res.message || "Verifikasi gagal.");
+        return;
+      }
+      setToken(res.token);
+      await muatMenu(res.token);
+    } catch (err) {
+      setPesan("Gagal verifikasi: " + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setBusy(false);
     }
   }
 
-  await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "packing");
-  const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
-  const { data: ses, error } = await supabaseServer
-    .from("kiosk_sessions")
-    .insert({ store_id: storeId, employee_id: best.id, scope: "packing", expires_at: expires })
-    .select("id")
-    .single();
-  if (error) return { ok: false, message: error.message };
-
-  return { ok: true, message: "", token: ses.id, name: best.name, label: div?.label || "Penjualan" };
-}
-
-async function requireSession(token: string) {
-  const storeId = await storeIdFromCookie();
-  if (!storeId || !token) return null;
-  const { data: ses } = await supabaseServer
-    .from("kiosk_sessions")
-    .select("id, employee_id, scope, expires_at, employees(name, role, divisions(base_role, label))")
-    .eq("id", token)
-    .eq("store_id", storeId)
-    .maybeSingle();
-  if (!ses) return null;
-  if (new Date(ses.expires_at).getTime() < Date.now()) {
-    await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
-    return null;
-  }
-  if (ses.scope !== "packing") return null;
-  const emp = ses.employees as any;
-  const div = emp?.divisions as any;
-  const base = div?.base_role;
-  const isOwner = base === "owner";
-  if (base !== "penjualan" && !isOwner) return null;
-  if (!isOwner) {
-    const att = await todayAttendance(ses.employee_id);
-    if (!att || !att.clock_in || att.clock_out) {
-      await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
-      return null;
+  async function kirimValidasi() {
+    if (!token) return;
+    setBusy(true);
+    setPesan("");
+    try {
+      const res = await validasiKiosk(token, pilihProduksi, Number(wasteQty || "0"), wasteReason);
+      if (res.ok) {
+        setPesan("Validasi berhasil disimpan.");
+        setPilihProduksi("");
+        setWasteQty("0");
+        setWasteReason("");
+        await muatMenu(token);
+      } else {
+        setPesan(res.message);
+        if (res.expired) setToken(null);
+      }
+    } finally {
+      setBusy(false);
     }
   }
-  const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
-  await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);
-  return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name as string, label: (div?.label || "Penjualan") as string };
-}
 
-export async function getMenuPacking(token: string): Promise<ActionResult> {
-  const s = await requireSession(token);
-  if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
-  const [{ data: pending }, { data: skus }] = await Promise.all([
-    supabaseServer.from("production_orders")
-      .select("id, created_at, qty_produced, note, products(name), employees(name)")
-      .eq("store_id", s.storeId)
-      .eq("status", "pending")
-      .order("created_at", { ascending: true }),
-    supabaseServer.from("skus")
-      .select("id, sku_code, stock_qty, min_stock, products(name)")
-      .eq("store_id", s.storeId)
-      .order("sku_code"),
-  ]);
-  return { ok: true, message: "", name: s.name, label: s.label, pending: pending || [], skus: skus || [] };
-}
+  async function akhiriSesi() {
+    if (token) await selesaiSesiPacking(token);
+    setToken(null);
+    setPending([]);
+    setSkus([]);
+    setPesan("");
+  }
 
-export async function validasiKiosk(token: string, productionId: string, wasteQty: number, wasteReason: string): Promise<ActionResult> {
-  const s = await requireSession(token);
-  if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
-  if (!productionId) return { ok: false, message: "Produksi tidak valid." };
-  if (wasteQty < 0) return { ok: false, message: "Waste tidak boleh negatif." };
-  const res = await applyValidasi(s.storeId, productionId, s.employeeId, wasteQty, wasteReason);
-  if (!res.ok) return { ok: false, message: res.message };
-  revalidatePath("/kiosk/packing");
-  revalidatePath("/validasi");
-  revalidatePath("/produksi");
-  revalidatePath("/produk");
-  revalidatePath("/bahan-baku");
-  return { ok: true, message: "" };
-}
+  return (
+    <main style={{ minHeight: "100vh", background: "#0f172a", color: "#fff", fontFamily: "sans-serif", padding: 24, display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
+      <h1 style={{ margin: 0 }}>Kiosk Packing</h1>
 
-export async function selesaiSesiPacking(token: string): Promise<ActionResult> {
-  if (token) await supabaseServer.from("kiosk_sessions").delete().eq("id", token);
-  return { ok: true, message: "" };
+      {!token ? (
+        <>
+          <div style={{ position: "relative", width: 640, maxWidth: "90vw", aspectRatio: "4 / 3", border: "3px solid #38bdf8", borderRadius: 12, overflow: "hidden", transform: "scaleX(-1)", background: "#000" }}>
+            <video ref={videoRef} muted playsInline style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+            <canvas ref={canvasRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+          </div>
+          <p style={{ margin: 0 }}>{status}</p>
+          <p style={{ margin: 0, fontWeight: 700, color: jumlahWajah > 0 ? "#4ade80" : "#f87171" }}>
+            {jumlahWajah > 0 ? `Wajah terdeteksi: ${jumlahWajah}` : "Belum ada wajah terdeteksi"}
+          </p>
+          <button onClick={verifikasiWajah} disabled={busy || jumlahWajah === 0} style={busy || jumlahWajah === 0 ? tombolNonaktif : tombol}>
+            {busy ? "Memverifikasi..." : "Verifikasi Wajah & Masuk Packing"}
+          </button>
+        </>
+      ) : (
+        <div style={{ width: "100%", maxWidth: 900, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h2 style={{ margin: 0 }}>Halo, {nama} ({label})</h2>
+            <button onClick={akhiriSesi} style={{ ...tombol, background: "#dc2626" }}>Akhiri Sesi</button>
+          </div>
+
+          <section style={kartu}>
+            <h3 style={{ margin: 0 }}>Produksi Pending</h3>
+            {pending.length === 0 && <p style={{ margin: 0 }}>Tidak ada produksi pending.</p>}
+            {pending.map((p: any) => (
+              <label key={p.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: 8, border: "1px solid #334155", borderRadius: 8, cursor: "pointer", background: pilihProduksi === p.id ? "#1e3a8a" : "transparent" }}>
+                <input type="radio" name="produksi" value={p.id} checked={pilihProduksi === p.id} onChange={() => setPilihProduksi(p.id)} />
+                <span>
+                  {p.products?.name} — qty {p.qty_produced}
+                  {p.note ? ` (${p.note})` : ""} — oleh {p.employees?.name}
+                </span>
+              </label>
+            ))}
+          </section>
+
+          <section style={kartu}>
+            <h3 style={{ margin: 0 }}>Validasi Packing</h3>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input type="number" min={0} value={wasteQty} onChange={(e) => setWasteQty(e.target.value)} style={{ ...input, width: 110 }} />
+              <input value={wasteReason} onChange={(e) => setWasteReason(e.target.value)} placeholder="Alasan waste (opsional)" style={{ ...input, flex: 1, minWidth: 200 }} />
+              <button onClick={kirimValidasi} disabled={busy || !pilihProduksi} style={busy || !pilihProduksi ? tombolNonaktif : tombol}>
+                {busy ? "Menyimpan..." : "Validasi"}
+              </button>
+            </div>
+          </section>
+
+          <section style={kartu}>
+            <h3 style={{ margin: 0 }}>Stok SKU</h3>
+            <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+              {skus.map((s: any) => (
+                <div key={s.id} style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid #334155", padding: "4px 0" }}>
+                  <span>{s.sku_code} — {s.products?.name}</span>
+                  <span style={{ color: s.stock_qty <= s.min_stock ? "#f87171" : "#4ade80" }}>
+                    {s.stock_qty} (min {s.min_stock})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {pesan && <p style={{ background: "#334155", padding: "10px 16px", borderRadius: 8 }}>{pesan}</p>}
+    </main>
+  );
 }

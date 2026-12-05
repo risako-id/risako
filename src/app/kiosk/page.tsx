@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { supabaseServer } from "@/lib/supabase-server";
 import Link from "next/link";
+import ActivateForm from "@/components/kiosk/ActivateForm";
 
 export const dynamic = "force-dynamic";
 
@@ -14,20 +15,7 @@ export default async function KioskHome() {
     store = data;
   }
 
-  if (!store) {
-    return (
-      <div style={{ maxWidth: 560, margin: "40px auto", padding: "0 16px", textAlign: "center" }}>
-        <h1>Kiosk Belum Diaktivasi</h1>
-        <p style={{ color: "#666" }}>
-          Perangkat ini belum terikat ke toko. Owner: buka sekali link aktivasi berikut di perangkat ini
-          (ganti <code>TOKEN</code> dengan kiosk_token toko):
-        </p>
-        <code style={{ display: "block", background: "#eee", padding: 12, borderRadius: 6, wordBreak: "break-all" }}>
-          {`https://<domain-kamu>/kiosk/activate?t=TOKEN`}
-        </code>
-      </div>
-    );
-  }
+  if (!store) return <ActivateForm />;
 
   const tile = (href: string, emoji: string, label: string, sub: string) => (
     <Link href={href} style={{ textDecoration: "none", color: "inherit", flex: 1, minWidth: 150 }}>

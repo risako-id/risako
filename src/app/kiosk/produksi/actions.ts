@@ -1,0 +1,142 @@
+"use server";
+import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { supabaseServer } from "@/lib/supabase-server";
+
+const FACE_THRESHOLD = 0.6;
+const SESSION_MINUTES = 5;
+
+function dist(a: number[], b: number[]) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; }
+  return Math.sqrt(s);
+}
+
+async function storeIdFromCookie(): Promise<string | null> {
+  const cs = await cookies();
+  return cs.get("kiosk_store")?.value || null;
+}
+
+async function todayAttendance(employeeId: string) {
+  const today = new Date().toISOString().slice(0, 10);
+  const { data } = await supabaseServer
+    .from("attendances")
+    .select("id, clock_in, clock_out")
+    .eq("employee_id", employeeId)
+    .eq("date", today)
+    .maybeSingle();
+  return data || null;
+}
+
+export async function masukProduksi(descriptor: number[]) {
+  const storeId = await storeIdFromCookie();
+  if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
+  if (!descriptor || descriptor.length !== 128) return { ok: false, message: "Descriptor tidak valid." };
+
+  const { data: emps } = await supabaseServer
+    .from("employees")
+    .select("id, name, role, face_embedding, divisions(base_role, label)")
+    .eq("store_id", storeId)
+    .not("face_embedding", "is", null);
+  if (!emps || emps.length === 0) return { ok: false, message: "Belum ada enrollment wajah." };
+
+  let best: any = null;
+  let bd = Infinity;
+  for (const e of emps) {
+    try {
+      const d = dist(JSON.parse(e.face_embedding), descriptor);
+      if (d < bd) { bd = d; best = e; }
+    } catch {}
+  }
+  if (!best || bd > FACE_THRESHOLD) return { ok: false, message: "Wajah tidak dikenali." };
+
+  const div = best.divisions as any;
+  if (div?.base_role !== "produksi") return { ok: false, message: `${best.name} bukan divisi produksi.` };
+
+  const att = await todayAttendance(best.id);
+  if (!att || !att.clock_in || att.clock_out) {
+    return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
+  }
+
+  await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "produksi");
+  const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
+  const { data: ses, error } = await supabaseServer
+    .from("kiosk_sessions")
+    .insert({ store_id: storeId, employee_id: best.id, scope: "produksi", expires_at: expires })
+    .select("id")
+    .single();
+  if (error) return { ok: false, message: error.message };
+
+  return { ok: true, token: ses.id, name: best.name, label: div?.label || "Produksi" };
+}
+
+async function requireSession(token: string) {
+  const storeId = await storeIdFromCookie();
+  if (!storeId || !token) return null;
+  const { data: ses } = await supabaseServer
+    .from("kiosk_sessions")
+    .select("id, employee_id, scope, expires_at, employees(name, role, divisions(base_role, label))")
+    .eq("id", token)
+    .eq("store_id", storeId)
+    .maybeSingle();
+  if (!ses) return null;
+  if (new Date(ses.expires_at).getTime() < Date.now()) {
+    await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
+    return null;
+  }
+  if (ses.scope !== "produksi") return null;
+  const emp = ses.employees as any;
+  const div = emp?.divisions as any;
+  if (div?.base_role !== "produksi") return null;
+  const att = await todayAttendance(ses.employee_id);
+  if (!att || !att.clock_in || att.clock_out) {
+    await supabaseServer.from("kiosk_sessions").delete().eq("id", ses.id);
+    return null;
+  }
+  const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
+  await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);
+  return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name, label: div?.label || "Produksi" };
+}
+
+export async function getMenuProduksi(token: string) {
+  const s = await requireSession(token);
+  if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
+  const [{ data: skus }, { data: raws }, { data: history }] = await Promise.all([
+    supabaseServer.from("skus").select("id, sku_code, products(name)").eq("store_id", s.storeId).order("sku_code"),
+    supabaseServer.from("raw_materials").select("id, name, unit, stock_qty, min_stock").eq("store_id", s.storeId).order("name"),
+    supabaseServer.from("production_orders")
+      .select("id, created_at, qty_produced, status, products(name), employees(name)")
+      .eq("store_id", s.storeId)
+      .order("created_at", { ascending: false })
+      .limit(10),
+  ]);
+  return { ok: true, name: s.name, label: s.label, skus: skus || [], raws: raws || [], history: history || [] };
+}
+
+export async function laporProduksiKiosk(token: string, skuId: string, qty: number, note: string) {
+  const s = await requireSession(token);
+  if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
+  if (!skuId) return { ok: false, message: "Pilih produk." };
+  if (!qty || qty <= 0) return { ok: false, message: "Jumlah harus lebih dari 0." };
+  const { data: sku } = await supabaseServer
+    .from("skus").select("id, product_id").eq("id", skuId).eq("store_id", s.storeId).single();
+  if (!sku) return { ok: false, message: "Produk tidak ditemukan di toko aktif." };
+  const { error } = await supabaseServer.from("production_orders").insert({
+    store_id: s.storeId,
+    product_id: sku.product_id,
+    employee_id: s.employeeId,
+    qty_produced: qty,
+    note: note || "Produksi Kiosk",
+    status: "pending",
+  });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/kiosk/produksi");
+  revalidatePath("/produksi");
+  revalidatePath("/validasi");
+  return { ok: true };
+}
+
+export async function selesaiSesi(token: string) {
+  if (token) await supabaseServer.from("kiosk_sessions").delete().eq("id", token);
+  return { ok: true };
+}

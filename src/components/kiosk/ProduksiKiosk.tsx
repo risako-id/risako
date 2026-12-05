@@ -87,12 +87,14 @@ export default function ProduksiKiosk() {
     const res = await getMenuProduksi(tk);
     lastAction.current = Date.now();
     if (!res.ok) {
-      if ((res as any).expired) { setToken(""); setWho(null); setPhase("gate"); setGateErr(res.message); }
+      if (res.expired) { setToken(""); setWho(null); setPhase("gate"); setGateErr(res.message); }
       else setLoadErr(res.message);
       return;
     }
-    setWho({ name: res.name, label: res.label });
-    setSkus(res.skus); setRaws(res.raws); setHistory(res.history);
+    setWho({ name: res.name ?? "", label: res.label ?? "" });
+    setSkus(res.skus ?? []);
+    setRaws(res.raws ?? []);
+    setHistory(res.history ?? []);
     setLoadErr("");
   }
 
@@ -106,11 +108,12 @@ export default function ProduksiKiosk() {
         const res = await masukProduksi(Array.from(det.descriptor));
         if (!res.ok) { setGateErr(res.message); }
         else {
+          const tk = res.token ?? "";
           stopCamera();
-          setToken(res.token);
+          setToken(tk);
           setPhase("menu");
           lastAction.current = Date.now();
-          await loadMenu(res.token);
+          await loadMenu(tk);
         }
       }
     } catch (e: any) { setGateErr(e.message); }
@@ -126,7 +129,7 @@ export default function ProduksiKiosk() {
     setBusy(false);
     lastAction.current = Date.now();
     if (!res.ok) {
-      if ((res as any).expired) { setToken(""); setWho(null); setPhase("gate"); setGateErr(res.message); return; }
+      if (res.expired) { setToken(""); setWho(null); setPhase("gate"); setGateErr(res.message); return; }
       setSubmitMsg({ ok: false, text: res.message });
       return;
     }

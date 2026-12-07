@@ -45,11 +45,13 @@ export async function masukProduksi(descriptor: number[]): Promise<ActionResult>
   if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
   if (!descriptor || descriptor.length !== 128) return { ok: false, message: "Descriptor tidak valid." };
 
-  const { data: emps } = await supabaseServer
+  const { data: emps, error } = await supabaseServer
     .from("employees")
     .select("id, name, role, face_embedding, divisions(base_role, label)")
     .eq("store_id", storeId)
     .not("face_embedding", "is", null);
+
+  if (error) return { ok: false, message: "Query gagal: " + error.message };
   if (!emps || emps.length === 0) return { ok: false, message: "Belum ada enrollment wajah." };
 
   let best: any = null;
@@ -78,12 +80,12 @@ export async function masukProduksi(descriptor: number[]): Promise<ActionResult>
 
   await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "produksi");
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
-  const { data: ses, error } = await supabaseServer
+  const { data: ses, error: errSes } = await supabaseServer
     .from("kiosk_sessions")
     .insert({ store_id: storeId, employee_id: best.id, scope: "produksi", expires_at: expires })
     .select("id")
     .single();
-  if (error) return { ok: false, message: error.message };
+  if (errSes) return { ok: false, message: errSes.message };
 
   return { ok: true, message: "", token: ses.id, name: best.name, label: div?.label || "Produksi" };
 }
@@ -123,16 +125,35 @@ async function requireSession(token: string) {
 export async function getMenuProduksi(token: string): Promise<ActionResult> {
   const s = await requireSession(token);
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
+
   const [{ data: skus }, { data: raws }, { data: history }] = await Promise.all([
-    supabaseServer.from("skus").select("id, sku_code, products(name)").eq("store_id", s.storeId).order("sku_code"),
-    supabaseServer.from("raw_materials").select("id, name, unit, stock_qty, min_stock").eq("store_id", s.storeId).order("name"),
+    supabaseServer.from("skus")
+      .select("id, sku_code, products!skus_product_id_fkey(name)")
+      .eq("store_id", s.storeId)
+      .order("sku_code"),
+
+    supabaseServer.from("raw_materials")
+      .select("id, name, unit, stock_qty, min_stock")
+      .eq("store_id", s.storeId)
+      .order("name"),
+
+    // [FIX] Nama FK eksplisit — ada 2 relasi ke employees (employee_id & validated_by)
     supabaseServer.from("production_orders")
-      .select("id, created_at, qty_produced, status, products(name), employees(name)")
+      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name)")
       .eq("store_id", s.storeId)
       .order("created_at", { ascending: false })
       .limit(10),
   ]);
-  return { ok: true, message: "", name: s.name, label: s.label, skus: skus || [], raws: raws || [], history: history || [] };
+
+  return {
+    ok: true,
+    message: "",
+    name: s.name,
+    label: s.label,
+    skus: skus || [],
+    raws: raws || [],
+    history: history || [],
+  };
 }
 
 export async function laporProduksiKiosk(token: string, skuId: string, qty: number, note: string): Promise<ActionResult> {

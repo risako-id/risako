@@ -1,64 +1,85 @@
 import { supabaseServer } from "@/lib/supabase-server";
-import { getCurrentRole } from "@/lib/auth/role";
+import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
+import PayrollPanel from "@/components/payroll/PayrollPanel";
 
 export const dynamic = "force-dynamic";
 
-export default async function PayrollPage() {
-  // SATPAM: Cek Role
+export type PoolMember = {
+  employee_id: string;
+  name: string;
+  clock_in: string | null;
+  clock_out: string | null;
+};
+export type Pool = {
+  base_role: string;
+  label: string;
+  rate: number;
+  unit: string;
+  output: number;
+  pool: number;
+  headcount: number;
+  per: number;
+  members: PoolMember[];
+  note?: string;
+};
+
+export default async function PayrollPage({ searchParams }: { searchParams: { date?: string } }) {
   const role = await getCurrentRole();
   if (role !== "owner") redirect("/");
+  const storeId = await getActiveStoreId();
 
-  // ... (Sisa kode payroll sama persis)
-  const { data: employees } = await supabaseServer.from("employees").select("*").eq("role", "produksi");
-  const { data: productions } = await supabaseServer
-    .from("production_orders")
-    .select("employee_id, qty_produced, production_wastes(qty)")
-    .eq("status", "validated");
+  const today = new Date().toISOString().slice(0, 10);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.date || "") ? (searchParams.date as string) : today;
 
-  const payrollData = (employees || []).map(emp => {
-    const empProductions = (productions || []).filter(p => p.employee_id === emp.id);
-    let totalPcsLolos = 0;
-    let totalWaste = 0;
+  const startISO = `${date}T00:00:00.000Z`;
+  const endISO = `${new Date(new Date(startISO).getTime() + 86400000).toISOString().slice(0, 10)}T00:00:00.000Z`;
 
-    empProductions.forEach(p => {
-      const waste = (p.production_wastes as any[])?.reduce((sum, w) => sum + Number(w.qty), 0) || 0;
-      totalWaste += waste;
-      totalPcsLolos += (p.qty_produced - waste); 
+  const [{ data: divs }, { data: atts }, { data: orders }] = await Promise.all([
+    supabaseServer.from("divisions").select("id, label, base_role, commission_rate, commission_unit, is_system").eq("store_id", storeId),
+    supabaseServer.from("attendances")
+      .select("employee_id, clock_in, clock_out, employees(name, divisions(base_role, label))")
+      .eq("store_id", storeId).eq("date", date).not("clock_in", "is", null),
+    supabaseServer.from("production_orders")
+      .select("qty_produced, validated_at")
+      .eq("store_id", storeId).eq("status", "validated")
+      .gte("validated_at", startISO).lt("validated_at", endISO),
+  ]);
+
+  const divisions = divs || [];
+  const produksiQty = (orders || []).reduce((s: number, o: any) => s + Number(o.qty_produced || 0), 0);
+
+  const pools: Pool[] = [];
+  for (const base of ["produksi", "penjualan"]) {
+    const div = divisions.find((d: any) => d.base_role === base && d.is_system) || divisions.find((d: any) => d.base_role === base);
+    if (!div) continue;
+    const rate = Number(div.commission_rate || 0);
+    const unit = div.commission_unit || (base === "produksi" ? "pcs" : "resi");
+    const members: PoolMember[] = (atts || [])
+      .filter((a: any) => a.employees?.divisions?.base_role === base)
+      .map((a: any) => ({ employee_id: a.employee_id, name: a.employees?.name || "-", clock_in: a.clock_in, clock_out: a.clock_out }));
+    const output = base === "produksi" ? produksiQty : 0;
+    const pool = output * rate;
+    const headcount = members.length;
+    pools.push({
+      base_role: base,
+      label: div.label,
+      rate, unit, output, pool, headcount,
+      per: headcount > 0 ? pool / headcount : 0,
+      members,
+      note: base === "penjualan" ? "Pool resi menunggu modul Pesanan/Cetak Resi. Tarif sudah tersimpan; output resi belum tersedia." : undefined,
     });
+  }
 
-    const totalUpah = totalPcsLolos * emp.commission_rate;
-
-    return { ...emp, totalPcsLolos, totalWaste, totalUpah };
-  });
+  const total = pools.reduce((s, p) => s + p.pool, 0);
 
   return (
-    <div>
-      <h1>Payroll (Rekap Upah Produksi)</h1>
-      <div className="card" style={{ padding: 0, marginTop: '20px' }}>
-        <table>
-          <thead>
-            <tr>
-              <th>Nama Karyawan</th>
-              <th>Tarif / Pcs</th>
-              <th>Pcs Lolos QC</th>
-              <th>Total Waste</th>
-              <th>Total Upah (Rp)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {payrollData.map((p) => (
-              <tr key={p.id}>
-                <td><strong>{p.name}</strong></td>
-                <td>Rp {p.commission_rate.toLocaleString('id-ID')}</td>
-                <td style={{ color: '#2e7d32', fontWeight: 'bold' }}>{p.totalPcsLolos} pcs</td>
-                <td style={{ color: '#c62828' }}>{p.totalWaste} pcs</td>
-                <td><strong>Rp {p.totalUpah.toLocaleString('id-ID')}</strong></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+    <div style={{ maxWidth: 980, margin: "0 auto", padding: "0 12px 60px" }}>
+      <h1 style={{ marginBottom: 4 }}>Rekap Upah Borongan</h1>
+      <p style={{ color: "#666", marginTop: 0, marginBottom: 18 }}>
+        Pool harian = output × tarif divisi, dibagi rata ke karyawan divisi yang hadir hari itu.
+      </p>
+      <PayrollPanel date={date} pools={pools} total={total} />
     </div>
   );
 }

@@ -210,7 +210,10 @@ export default function ProduksiKiosk() {
               <div key={h.id} className="pr-hist">
                 <span className="pr-hist-main">
                   <strong>{h.products?.name}</strong>
-                  <small>{tglID(h.created_at)} · oleh {h.employees?.name}</small>
+                  <small>
+                    {tglID(h.created_at)} · oleh {h.employees?.name}
+                    {h.validator?.name ? ` · QC: ${h.validator.name}` : ""}
+                  </small>
                 </span>
                 <span className="pr-qty">{h.qty_produced} pcs</span>
                 <span className={`pr-badge ${h.status === "pending" ? "wait" : "done"}`}>{h.status === "pending" ? "⏳ QC" : "✅ Valid"}</span>

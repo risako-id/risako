@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 
 const FACE_THRESHOLD = 0.6;
+const MIN_GAP_MS = 60 * 1000; // pengaman: jangan langsung clock-out setelah clock-in
 
 function dist(a: number[], b: number[]) {
   let s = 0;
@@ -17,12 +18,13 @@ export async function absenKiosk(liveDescriptor: number[]) {
   if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
   if (!liveDescriptor || liveDescriptor.length !== 128) return { ok: false, message: "Descriptor wajah tidak valid." };
 
-  const { data: emps } = await supabaseServer
+  const { data: emps, error } = await supabaseServer
     .from("employees")
-    .select("id, name, role, face_embedding")
+    .select("id, name, role, face_embedding, divisions(base_role, label)")
     .eq("store_id", storeId)
     .not("face_embedding", "is", null);
 
+  if (error) return { ok: false, message: "Query enrollment gagal: " + error.message };
   if (!emps || emps.length === 0) return { ok: false, message: "Belum ada karyawan enrollment wajah." };
 
   let best: any = null;
@@ -37,6 +39,7 @@ export async function absenKiosk(liveDescriptor: number[]) {
     return { ok: false, message: "Wajah tidak dikenali. Cukup cahaya & hadapkan wajah ke kamera." };
   }
 
+  const label = (best.divisions as any)?.label || best.role;
   const today = new Date().toISOString().slice(0, 10);
   const now = new Date().toISOString();
 
@@ -45,18 +48,24 @@ export async function absenKiosk(liveDescriptor: number[]) {
     .eq("employee_id", best.id).eq("date", today).maybeSingle();
 
   if (!existing) {
-    const { error } = await supabaseServer.from("attendances").insert({
+    const { error: err } = await supabaseServer.from("attendances").insert({
       store_id: storeId, employee_id: best.id, date: today, role_shift: best.role, clock_in: now,
     });
-    if (error) return { ok: false, message: error.message };
+    if (err) return { ok: false, message: err.message };
     revalidatePath("/kiosk/absen");
-    return { ok: true, type: "in", name: best.name, time: now };
+    revalidatePath("/rekap-absen");
+    return { ok: true, type: "in", name: best.name, label, time: now };
   }
   if (!existing.clock_out) {
-    const { error } = await supabaseServer.from("attendances").update({ clock_out: now }).eq("id", existing.id);
-    if (error) return { ok: false, message: error.message };
+    // pengaman auto-absen: tolak clock-out jika baru saja clock-in
+    if (Date.now() - new Date(existing.clock_in).getTime() < MIN_GAP_MS) {
+      return { ok: false, message: `${best.name} baru saja Clock IN. Tunggu ±1 menit sebelum Clock OUT.` };
+    }
+    const { error: err } = await supabaseServer.from("attendances").update({ clock_out: now }).eq("id", existing.id);
+    if (err) return { ok: false, message: err.message };
     revalidatePath("/kiosk/absen");
-    return { ok: true, type: "out", name: best.name, time: now };
+    revalidatePath("/rekap-absen");
+    return { ok: true, type: "out", name: best.name, label, time: now };
   }
   return { ok: false, message: `${best.name} sudah clock out hari ini.` };
 }

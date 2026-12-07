@@ -1,211 +1,130 @@
 "use client";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getFaceApi, captureDescriptor } from "@/lib/face";
 import { masukProduksi, getMenuProduksi, laporProduksiKiosk, selesaiSesi } from "@/app/kiosk/produksi/actions";
 
 const IDLE_MS = 5 * 60 * 1000;
-const SCRIPT_URL = "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js";
-const MODEL_URLS = [
-  "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js/weights",
-  "https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights",
-];
 
 function tglID(iso: string | null) {
   if (!iso) return "-";
   return new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-async function pilihModelUrl(): Promise<string> {
-  for (const url of MODEL_URLS) {
-    try {
-      const r = await fetch(url + "/face_landmark_68_model-weights_manifest.json", { method: "HEAD" });
-      if (r.ok) return url;
-    } catch {}
-  }
-  return MODEL_URLS[0];
-}
-
-function muatScriptFaceApi(): Promise<any> {
-  return new Promise((resolve, reject) => {
-    if ((window as any).faceapi) return resolve((window as any).faceapi);
-    const script = document.createElement("script");
-    script.src = SCRIPT_URL;
-    script.onload = () => resolve((window as any).faceapi);
-    script.onerror = () => reject(new Error("Gagal memuat script face-api.js"));
-    document.head.appendChild(script);
-  });
-}
-
-// ===== STYLES =====
-const container: CSSProperties = { minHeight: "100vh", background: "#0f172a", color: "#e2e8f0", fontFamily: "system-ui, -apple-system, sans-serif", padding: 24, display: "flex", flexDirection: "column", alignItems: "center", gap: 20 };
-const card: CSSProperties = { background: "#1e293b", borderRadius: 16, padding: 20, border: "1px solid #334155", boxShadow: "0 4px 6px rgba(0,0,0,0.1)" };
-const input: CSSProperties = { padding: "12px 14px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: "0.95rem", outline: "none", transition: "border-color 0.2s" };
-const tombolAktif: CSSProperties = { padding: "14px 24px", borderRadius: 8, border: "none", background: "linear-gradient(135deg, #22c55e, #16a34a)", color: "#fff", fontWeight: 700, fontSize: "1rem", cursor: "pointer", boxShadow: "0 4px 12px rgba(34,197,94,0.3)", transition: "transform 0.1s, filter 0.2s" };
-const tombolNonaktif: CSSProperties = { ...tombolAktif, background: "#475569", cursor: "not-allowed", boxShadow: "none" };
-const tombolMerah: CSSProperties = { ...tombolAktif, background: "linear-gradient(135deg, #dc2626, #b91c1c)", boxShadow: "0 4px 12px rgba(220,38,38,0.3)" };
-
 export default function ProduksiKiosk() {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const faceapiRef = useRef<any>(null);
-  const lastAction = useRef<number>(Date.now());
+  const streamRef = useRef<MediaStream | null>(null);
+  const faRef = useRef<any>(null);
+  const gateActive = useRef(false);
+  const entering = useRef(false);
+  const cooldown = useRef(0);
+  const lastAction = useRef(Date.now());
 
   const [phase, setPhase] = useState<"gate" | "menu">("gate");
-  const [status, setStatus] = useState("Menyiapkan kamera...");
-  const [jumlahWajah, setJumlahWajah] = useState(0);
+  const [status, setStatus] = useState("Menyiapkan kamera…");
+  const [faces, setFaces] = useState(0);
   const [busy, setBusy] = useState(false);
   const [pesan, setPesan] = useState("");
-
   const [token, setToken] = useState("");
   const [who, setWho] = useState<{ name: string; label: string } | null>(null);
   const [skus, setSkus] = useState<any[]>([]);
   const [raws, setRaws] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
-
   const [skuId, setSkuId] = useState("");
   const [qty, setQty] = useState("");
   const [note, setNote] = useState("");
   const [submitMsg, setSubmitMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // ===== INIT: auto-start kamera + load model =====
-  useEffect(() => {
-    let berhenti = false;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  }
 
-    async function mulai() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-        if (berhenti || !videoRef.current) return;
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-
-        setStatus("Memuat model AI...");
-        const faceapi = await muatScriptFaceApi();
-        const MODEL_URL = await pilihModelUrl();
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-        ]);
-        if (berhenti) return;
-        faceapiRef.current = faceapi;
-        setStatus("Arahkan wajah ke kamera...");
-
-        intervalId = setInterval(async () => {
-          const video = videoRef.current;
-          const canvas = canvasRef.current;
-          if (!video || !canvas || video.readyState !== 4 || !faceapiRef.current) return;
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          const deteksi = await faceapiRef.current.detectAllFaces(
-            video,
-            new faceapiRef.current.TinyFaceDetectorOptions()
-          );
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            faceapiRef.current.draw.drawDetections(canvas, deteksi);
-          }
-          setJumlahWajah(deteksi.length);
-        }, 150);
-      } catch (err) {
-        setStatus("Gagal: " + (err instanceof Error ? err.message : String(err)));
-      }
-    }
-
-    mulai();
-    return () => {
-      berhenti = true;
-      if (intervalId !== null) clearInterval(intervalId);
-      (videoRef.current?.srcObject as MediaStream | null)?.getTracks().forEach((t) => t.stop());
-    };
-  }, []);
-
-  // ===== TOAST TIMER =====
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3500);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-  // ===== IDLE TIMER =====
-  useEffect(() => {
-    if (phase !== "menu") return;
-    const iv = setInterval(() => {
-      if (Date.now() - lastAction.current > IDLE_MS) {
-        setToken(""); setWho(null); setPhase("gate");
-        setStatus("Sesi berakhir. Arahkan wajah lagi...");
-        setPesan("");
-      }
-    }, 5000);
-    return () => clearInterval(iv);
-  }, [phase]);
-
-  // ===== LOAD MENU =====
   async function loadMenu(tk: string) {
     const res = await getMenuProduksi(tk);
     lastAction.current = Date.now();
     if (!res.ok) {
-      if (res.expired) { setToken(""); setWho(null); setPhase("gate"); setPesan(res.message); }
-      else setPesan(res.message);
-      return;
+      if (res.expired) { router.push("/kiosk"); return; }
+      setPesan(res.message); return;
     }
     setWho({ name: res.name ?? "", label: res.label ?? "" });
-    setSkus(res.skus ?? []);
-    setRaws(res.raws ?? []);
-    setHistory(res.history ?? []);
+    setSkus(res.skus ?? []); setRaws(res.raws ?? []); setHistory(res.history ?? []);
     setPesan("");
   }
 
-  // ===== VERIFIKASI WAJAH =====
-  async function verifikasi() {
-    if (!faceapiRef.current || !videoRef.current) return;
-    setBusy(true);
-    setPesan("");
-    try {
-      const det = await faceapiRef.current
-        .detectSingleFace(videoRef.current, new faceapiRef.current.TinyFaceDetectorOptions())
-        .withFaceLandmarks()
-        .withFaceDescriptor();
-      if (!det) {
-        setPesan("Wajah tidak terlihat jelas. Coba lagi.");
-        return;
+  useEffect(() => {
+    let cancelled = false;
+    let iv: ReturnType<typeof setInterval> | null = null;
+    (async () => {
+      try {
+        const fa = await getFaceApi();
+        if (cancelled) return;
+        faRef.current = fa;
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 480, height: 360 } });
+        if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
+        streamRef.current = stream;
+        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+        gateActive.current = true;
+        setStatus("Arahkan wajah — masuk otomatis saat terdeteksi.");
+        iv = setInterval(async () => {
+          const video = videoRef.current, canvas = canvasRef.current, fa2 = faRef.current;
+          if (!video || !canvas || !fa2 || video.readyState !== 4) return;
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+          const det = await fa2.detectAllFaces(video, new fa2.TinyFaceDetectorOptions());
+          const ctx = canvas.getContext("2d");
+          if (ctx) { ctx.clearRect(0, 0, canvas.width, canvas.height); fa2.draw.drawDetections(canvas, det); }
+          setFaces(det.length);
+          if (gateActive.current && !entering.current && det.length > 0 && Date.now() > cooldown.current) {
+            entering.current = true; setBusy(true); setPesan("");
+            try {
+              const d = await captureDescriptor(fa2, video);
+              if (!d) { cooldown.current = Date.now() + 1500; setPesan("Wajah kurang jelas, coba lagi…"); }
+              else {
+                const res = await masukProduksi(Array.from(d.descriptor));
+                if (res.ok && res.token) {
+                  gateActive.current = false; stopCamera();
+                  setToken(res.token); setPhase("menu"); lastAction.current = Date.now();
+                  await loadMenu(res.token);
+                } else { cooldown.current = Date.now() + 2500; setPesan(res.message); }
+              }
+            } catch (e: any) { cooldown.current = Date.now() + 2500; setPesan(e.message); }
+            finally { entering.current = false; setBusy(false); }
+          }
+        }, 150);
+      } catch (e: any) {
+        if (!cancelled) setStatus("Gagal: " + e.message);
       }
-      const descriptor: number[] = Array.from(det.descriptor as Float32Array);
-      const res = await masukProduksi(descriptor);
-      if (!res.ok || !res.token) {
-        setPesan(res.message || "Verifikasi gagal.");
-        return;
-      }
-      const tk = res.token ?? "";
-      setToken(tk);
-      setPhase("menu");
-      lastAction.current = Date.now();
-      await loadMenu(tk);
-    } catch (err) {
-      setPesan("Gagal verifikasi: " + (err instanceof Error ? err.message : String(err)));
-    } finally {
-      setBusy(false);
-    }
-  }
+    })();
+    return () => { cancelled = true; gateActive.current = false; if (iv) clearInterval(iv); stopCamera(); };
+  }, []);
 
-  // ===== LAPOR PRODUKSI =====
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    if (phase !== "menu") return;
+    const iv = setInterval(() => {
+      if (Date.now() - lastAction.current > IDLE_MS) router.push("/kiosk");
+    }, 5000);
+    return () => clearInterval(iv);
+  }, [phase]);
+
   async function submit() {
     if (!skuId) { setSubmitMsg({ ok: false, text: "Pilih produk dulu." }); return; }
     const q = Number(qty);
     if (!q || q <= 0) { setSubmitMsg({ ok: false, text: "Jumlah harus lebih dari 0." }); return; }
-    setBusy(true);
-    setSubmitMsg(null);
+    setBusy(true); setSubmitMsg(null);
     const res = await laporProduksiKiosk(token, skuId, q, note.trim());
-    setBusy(false);
-    lastAction.current = Date.now();
+    setBusy(false); lastAction.current = Date.now();
     if (!res.ok) {
-      if (res.expired) { setToken(""); setWho(null); setPhase("gate"); setPesan(res.message); return; }
-      setSubmitMsg({ ok: false, text: res.message });
-      return;
+      if (res.expired) { router.push("/kiosk"); return; }
+      setSubmitMsg({ ok: false, text: res.message }); return;
     }
     setSubmitMsg({ ok: true, text: "Laporan produksi terkirim. Menunggu validasi QC." });
     setQty(""); setNote("");
@@ -214,134 +133,150 @@ export default function ProduksiKiosk() {
     await loadMenu(token);
   }
 
-  // ===== AKHIRI SESI =====
   async function finish() {
     await selesaiSesi(token);
-    setToken(""); setWho(null); setPhase("gate");
-    setStatus("Arahkan wajah ke kamera...");
-    setPesan("");
+    router.push("/kiosk");
   }
 
-  // ===== RENDER: FASE VERIFIKASI =====
   if (phase === "gate") {
     return (
-      <div style={container}>
-        <h1 style={{ margin: 0, fontSize: "1.8rem", fontWeight: 800 }}>🍳 Menu Produksi</h1>
-        <p style={{ margin: 0, color: "#94a3b8", fontSize: "0.95rem" }}>Verifikasi wajah untuk masuk. Hanya divisi produksi yang masih dalam shift.</p>
-
-        <div style={{ ...card, padding: 24, width: "100%", maxWidth: 640, textAlign: "center" }}>
-          <div style={{ position: "relative", width: "100%", aspectRatio: "4 / 3", border: "3px solid #38bdf8", borderRadius: 12, overflow: "hidden", background: "#000" }}>
-            <video ref={videoRef} muted playsInline style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
-            <canvas ref={canvasRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+      <div className="pr-wrap">
+        <style>{CSS}</style>
+        <div className="pr-card pr-gate">
+          <div className="pr-gate-head">
+            <span className="pr-ico">🍳</span>
+            <div>
+              <h1>Kiosk Produksi</h1>
+              <p>Kamera aktif otomatis. Masuk otomatis saat wajah terdeteksi.</p>
+            </div>
           </div>
-
-          <p style={{ margin: "16px 0 8px", fontSize: "1rem", fontWeight: 600 }}>{status}</p>
-          <p style={{ margin: 0, fontWeight: 700, fontSize: "1.1rem", color: jumlahWajah > 0 ? "#4ade80" : "#f87171" }}>
-            {jumlahWajah > 0 ? `✓ Wajah terdeteksi: ${jumlahWajah}` : "Belum ada wajah terdeteksi"}
-          </p>
-
-          <button
-            onClick={verifikasi}
-            disabled={busy || jumlahWajah === 0}
-            style={busy || jumlahWajah === 0 ? tombolNonaktif : tombolAktif}
-          >
-            {busy ? "Memverifikasi..." : "Verifikasi Wajah & Masuk Produksi"}
-          </button>
-
-          {pesan && <p style={{ marginTop: 16, padding: "12px 16px", background: "#7f1d1d", color: "#fecaca", borderRadius: 8, fontWeight: 600 }}>{pesan}</p>}
+          <div className="pr-video-box">
+            <video ref={videoRef} muted playsInline />
+            <canvas ref={canvasRef} />
+            <span className={`pr-live ${faces > 0 ? "on" : ""}`}>{faces > 0 ? "WAJAH TERDETEKSI" : "MENCARI WAJAH…"}</span>
+          </div>
+          <p className="pr-status">{busy ? "Memverifikasi wajah…" : status}</p>
+          <div className="pr-facebar"><i style={{ width: faces > 0 ? "100%" : "12%" }} /></div>
+          {pesan && <p className="pr-err">{pesan}</p>}
         </div>
       </div>
     );
   }
 
-  // ===== RENDER: FASE MENU =====
   return (
-    <div style={container}>
-      {/* HEADER */}
-      <div style={{ width: "100%", maxWidth: 960, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: "1.6rem", fontWeight: 800 }}>🍳 Menu Produksi</h1>
-          <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: "0.9rem" }}>Halo, <strong style={{ color: "#e2e8f0" }}>{who?.name}</strong> · {who?.label}</p>
+    <div className="pr-wrap">
+      <style>{CSS}</style>
+      <div className="pr-banner">
+        <div><span className="pr-dot" /> Aktif: <strong>{who?.name}</strong> · {who?.label}</div>
+        <div className="pr-banner-btns">
+          <button className="pr-btn ghost" onClick={() => loadMenu(token)}>🔄 Muat Ulang</button>
+          <button className="pr-btn del" onClick={finish}>⏹ Akhiri Sesi</button>
         </div>
-        <button onClick={finish} style={tombolMerah}>⏹ Akhiri Sesi</button>
       </div>
 
-      {/* GRID DASHBOARD */}
-      <div style={{ width: "100%", maxWidth: 960, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(400px, 1fr))", gap: 20 }}>
-        {/* KARTU: LAPOR PRODUKSI */}
-        <div style={card}>
-          <h2 style={{ margin: "0 0 16px", fontSize: "1.2rem", fontWeight: 700, color: "#22c55e" }}>📝 Lapor Hasil Produksi</h2>
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <select value={skuId} onChange={(e) => setSkuId(e.target.value)} style={input}>
+      <div className="pr-grid">
+        <div className="pr-card">
+          <h2 className="pr-h orange">📝 Lapor Hasil Produksi</h2>
+          <div className="pr-form">
+            <select value={skuId} onChange={(e) => setSkuId(e.target.value)}>
               <option value="">-- Pilih Produk Jadi --</option>
               {skus.map((s) => <option key={s.id} value={s.id}>{s.products?.name} ({s.sku_code})</option>)}
             </select>
-            <input type="number" min={1} placeholder="Jumlah (pcs)" value={qty} onChange={(e) => setQty(e.target.value)} style={input} />
-            <input placeholder="Catatan (opsional)" value={note} onChange={(e) => setNote(e.target.value)} style={input} />
-            <button onClick={submit} disabled={busy} style={busy ? tombolNonaktif : tombolAktif}>
-              {busy ? "Mengirim..." : "✅ Lapor Produksi"}
-            </button>
+            <input type="number" min={1} placeholder="Jumlah (pcs)" value={qty} onChange={(e) => setQty(e.target.value)} />
+            <input placeholder="Catatan (opsional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            <button className="pr-btn primary" disabled={busy} onClick={submit}>{busy ? "Mengirim…" : "✅ Lapor Produksi"}</button>
           </div>
-          {submitMsg && (
-            <p style={{ marginTop: 12, padding: "10px 14px", background: submitMsg.ok ? "#14532d" : "#7f1d1d", color: submitMsg.ok ? "#bbf7d0" : "#fecaca", borderRadius: 8, fontWeight: 600 }}>
-              {submitMsg.text}
-            </p>
-          )}
+          {submitMsg && <p className={submitMsg.ok ? "pr-ok" : "pr-err"} style={{ margin: "0 16px 16px" }}>{submitMsg.text}</p>}
         </div>
 
-        {/* KARTU: STOK BAHAN BAKU */}
-        <div style={card}>
-          <h2 style={{ margin: "0 0 16px", fontSize: "1.2rem", fontWeight: 700, color: "#f59e0b" }}>📦 Stok Bahan Baku</h2>
-          <div style={{ maxHeight: 320, overflowY: "auto" }}>
-            {raws.length === 0 ? (
-              <p style={{ color: "#64748b", textAlign: "center", padding: 20 }}>Belum ada bahan.</p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {raws.map((r) => (
-                  <div key={r.id} style={{ display: "flex", justifyContent: "space-between", padding: "10px 12px", background: Number(r.stock_qty) <= Number(r.min_stock) ? "#7f1d1d" : "#0f172a", borderRadius: 8, border: "1px solid #334155" }}>
-                    <span style={{ fontWeight: 600 }}>{r.name}</span>
-                    <span style={{ color: Number(r.stock_qty) <= Number(r.min_stock) ? "#fca5a5" : "#4ade80", fontWeight: 700 }}>
-                      {r.stock_qty} {r.unit} <span style={{ color: "#64748b", fontSize: "0.85rem" }}>(min: {r.min_stock})</span>
-                    </span>
-                  </div>
-                ))}
+        <div className="pr-card">
+          <h2 className="pr-h amber">📦 Stok Bahan Baku</h2>
+          <div className="pr-scroll">
+            {raws.length === 0 && <p className="pr-empty">Belum ada bahan.</p>}
+            {raws.map((r) => (
+              <div key={r.id} className={`pr-stock ${Number(r.stock_qty) <= Number(r.min_stock) ? "low" : ""}`}>
+                <span>{r.name}</span>
+                <strong>{r.stock_qty} {r.unit} <small>/ min {r.min_stock}</small></strong>
               </div>
-            )}
+            ))}
           </div>
         </div>
 
-        {/* KARTU: RIWAYAT PRODUKSI */}
-        <div style={{ ...card, gridColumn: "1 / -1" }}>
-          <h2 style={{ margin: "0 0 16px", fontSize: "1.2rem", fontWeight: 700, color: "#3b82f6" }}>📋 Riwayat Produksi</h2>
-          <div style={{ maxHeight: 320, overflowY: "auto" }}>
-            {history.length === 0 ? (
-              <p style={{ color: "#64748b", textAlign: "center", padding: 20 }}>Belum ada riwayat.</p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {history.map((h) => (
-                  <div key={h.id} style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: 12, padding: "10px 12px", background: "#0f172a", borderRadius: 8, border: "1px solid #334155", alignItems: "center" }}>
-                    <div>
-                      <div style={{ fontWeight: 700 }}>{h.products?.name}</div>
-                      <div style={{ fontSize: "0.85rem", color: "#64748b" }}>{tglID(h.created_at)} · oleh {h.employees?.name}</div>
-                    </div>
-                    <div style={{ fontWeight: 700, fontSize: "1.1rem" }}>{h.qty_produced} pcs</div>
-                    <div style={{ padding: "4px 10px", borderRadius: 6, background: h.status === "pending" ? "#78350f" : "#14532d", color: h.status === "pending" ? "#fcd34d" : "#86efac", fontSize: "0.85rem", fontWeight: 700 }}>
-                      {h.status === "pending" ? "⏳ QC" : "✅ Valid"}
-                    </div>
-                  </div>
-                ))}
+        <div className="pr-card pr-wide">
+          <h2 className="pr-h blue">📋 Riwayat Produksi</h2>
+          <div className="pr-scroll">
+            {history.length === 0 && <p className="pr-empty">Belum ada riwayat.</p>}
+            {history.map((h) => (
+              <div key={h.id} className="pr-hist">
+                <span className="pr-hist-main">
+                  <strong>{h.products?.name}</strong>
+                  <small>{tglID(h.created_at)} · oleh {h.employees?.name}</small>
+                </span>
+                <span className="pr-qty">{h.qty_produced} pcs</span>
+                <span className={`pr-badge ${h.status === "pending" ? "wait" : "done"}`}>{h.status === "pending" ? "⏳ QC" : "✅ Valid"}</span>
               </div>
-            )}
+            ))}
           </div>
         </div>
       </div>
 
-      {/* TOAST */}
-      {toast && (
-        <div style={{ position: "fixed", right: 16, bottom: 16, padding: "14px 20px", background: "#22c55e", color: "#fff", borderRadius: 10, fontWeight: 700, boxShadow: "0 8px 24px rgba(0,0,0,0.3)", zIndex: 10000 }}>
-          {toast}
-        </div>
-      )}
+      {toast && <div className="pr-toast">{toast}</div>}
     </div>
   );
 }
+
+const CSS = `
+  .pr-wrap{min-height:100vh;background:#f6f4fa;color:#241f31;font-family:system-ui,-apple-system,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
+  .pr-card{background:#fff;border:1px solid #e2dcec;border-top:3px solid #e65100;border-radius:14px;box-shadow:0 2px 10px rgba(36,31,49,.08);width:100%;overflow:hidden}
+  .pr-gate{max-width:620px;padding:22px;text-align:center}
+  .pr-gate-head{display:flex;gap:12px;align-items:center;text-align:left;margin-bottom:16px}
+  .pr-ico{font-size:2rem;background:linear-gradient(120deg,#fff3e0,#ffe0b2);border-radius:12px;padding:10px}
+  .pr-gate-head h1{margin:0;font-size:1.4rem;color:#bf360c}
+  .pr-gate-head p{margin:2px 0 0;color:#6b6478;font-size:.85rem}
+  .pr-video-box{position:relative;width:100%;aspect-ratio:4/3;border:3px solid #e65100;border-radius:12px;overflow:hidden;background:#000}
+  .pr-video-box video,.pr-video-box canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .pr-live{position:absolute;top:10px;left:10px;font-size:.68rem;font-weight:800;letter-spacing:1px;padding:5px 10px;border-radius:999px;background:rgba(198,40,40,.85);color:#fff}
+  .pr-live.on{background:rgba(46,125,50,.9)}
+  .pr-status{margin:14px 0 8px;font-weight:700;color:#e65100;font-size:.9rem}
+  .pr-facebar{height:6px;background:#e2dcec;border-radius:999px;overflow:hidden}
+  .pr-facebar i{display:block;height:100%;background:linear-gradient(90deg,#ef6c00,#2e7d32);transition:width .3s}
+  .pr-err{background:#ffebee;color:#c62828;padding:10px 12px;border-radius:8px;font-weight:600;font-size:.83rem;margin:12px 0 0}
+  .pr-ok{background:#e8f5e9;color:#2e7d32;padding:10px 12px;border-radius:8px;font-weight:600;font-size:.83rem}
+  .pr-banner{width:100%;max-width:980px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-radius:12px;background:linear-gradient(120deg,#fff3e0,#ffe0b2);border:1px solid #f3d9b8;font-size:.9rem}
+  .pr-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#2e7d32;margin-right:6px;animation:prPulse 1.6s infinite}
+  @keyframes prPulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .pr-banner-btns{display:flex;gap:8px}
+  .pr-btn{padding:9px 14px;border:none;border-radius:8px;cursor:pointer;color:#fff;font-weight:700;font-size:.82rem;transition:filter .12s,transform .06s}
+  .pr-btn:hover{filter:brightness(1.1)} .pr-btn:active{transform:scale(.97)} .pr-btn:disabled{opacity:.55;cursor:not-allowed}
+  .pr-btn.primary{background:linear-gradient(120deg,#e65100,#bf360c);box-shadow:0 4px 12px rgba(230,81,0,.25)}
+  .pr-btn.del{background:#c62828}
+  .pr-btn.ghost{background:#e5e1ea;color:#3a3444}
+  .pr-grid{width:100%;max-width:980px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .pr-wide{grid-column:1/-1}
+  .pr-h{margin:0;padding:12px 16px;font-size:1rem;border-bottom:1px solid #e2dcec}
+  .pr-h.orange{color:#bf360c;background:linear-gradient(90deg,#fff3e0,#fff)}
+  .pr-h.amber{color:#e65100;background:linear-gradient(90deg,#fff8e1,#fff)}
+  .pr-h.blue{color:#1565c0;background:linear-gradient(90deg,#e3f2fd,#fff)}
+  .pr-form{display:grid;grid-template-columns:2fr 1fr 2fr auto;gap:10px;padding:16px}
+  .pr-form select,.pr-form input{padding:10px;border:1px solid #d8d5e0;border-radius:8px;font-size:.88rem;outline:none;background:#fff}
+  .pr-form select:focus,.pr-form input:focus{border-color:#e65100;box-shadow:0 0 0 3px rgba(230,81,0,.15)}
+  .pr-scroll{max-height:300px;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+  .pr-scroll::-webkit-scrollbar{width:8px}
+  .pr-scroll::-webkit-scrollbar-track{background:#efeaf6}
+  .pr-scroll::-webkit-scrollbar-thumb{background:#ffb74d;border-radius:8px}
+  .pr-scroll::-webkit-scrollbar-thumb:hover{background:#e65100}
+  .pr-empty{color:#94a3b8;text-align:center;padding:16px}
+  .pr-stock{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;background:#faf8fd;border:1px solid #e2dcec;border-radius:10px;font-size:.86rem}
+  .pr-stock small{color:#6b6478}
+  .pr-stock.low{background:#ffebee;border-color:#ffcdd2;color:#c62828}
+  .pr-stock.low small{color:#c62828}
+  .pr-hist{display:flex;gap:10px;align-items:center;padding:10px 12px;background:#faf8fd;border:1px solid #e2dcec;border-radius:10px;font-size:.86rem}
+  .pr-hist-main{flex:1;display:flex;flex-direction:column}
+  .pr-hist-main small{color:#6b6478;font-size:.75rem}
+  .pr-qty{font-weight:800;color:#bf360c}
+  .pr-badge{padding:4px 10px;border-radius:6px;font-size:.75rem;font-weight:800}
+  .pr-badge.wait{background:#fff3e0;color:#e65100}
+  .pr-badge.done{background:#e8f5e9;color:#2e7d32}
+  .pr-toast{position:fixed;right:16px;bottom:16px;background:#2e7d32;color:#fff;font-weight:700;padding:12px 18px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:9999}
+  @media(max-width:760px){.pr-grid{grid-template-columns:1fr}.pr-form{grid-template-columns:1fr}}
+`;

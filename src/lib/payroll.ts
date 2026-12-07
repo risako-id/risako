@@ -3,35 +3,97 @@ import { supabaseServer } from "@/lib/supabase-server";
 export type DayItem = { date: string; division: string; output: number; pool: number; headcount: number; share: number };
 export type PayrollRow = { employee_id: string; name: string; division: string; days: number; amount: number; period_start: string; items: DayItem[] };
 export type PaymentRow = { id: string; employee_name: string; amount: number; wallet_name: string; period_start: string; period_end: string; days_count: number; paid_at: string; items: DayItem[] };
-export type Wallet = { id: string; name: string; balance: number };
+export type Wallet = { id: string; name: string; balance: number; type: "asset" | "liability" };
 
-const WALLET_TABLES = ["wallets", "cash_wallets", "dompet", "accounts"];
-const BALANCE_COLS = ["balance", "saldo", "current_balance", "amount"];
+type WalletMeta = { table: string; balanceCol: string; nameCol: string | null; storeCol: string | null; typeCol: string | null };
 
-let walletCache: { table: string; balanceCol: string } | null | undefined;
+const BALANCE_COLS = ["balance", "saldo", "current_balance", "amount", "nilai"];
+const TYPE_COLS = ["type", "kind", "tipe", "kategori", "category", "wallet_type", "jenis"];
+const KEYWORD = /wallet|dompet|cash|bank|account|kas|fund|balance/i;
 
-async function detectWallet() {
-  if (walletCache !== undefined) return walletCache;
-  for (const t of WALLET_TABLES) {
+let metaCache: WalletMeta | null | undefined;
+
+function normType(row: any, typeCol: string | null): "asset" | "liability" {
+  if (row?.is_liability === true || row?.is_credit === true) return "liability";
+  if (!typeCol) return "asset";
+  const v = String(row?.[typeCol] ?? "").toLowerCase();
+  if (/liab|hutang|credit|kredit|pasif|passive/.test(v)) return "liability";
+  return "asset";
+}
+
+async function listExposedTables(): Promise<Record<string, any>> {
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    process.env.SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) return {};
+  try {
+    const r = await fetch(`${url}/rest/v1/`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+    if (!r.ok) return {};
+    const spec: any = await r.json();
+    return spec.definitions || {};
+  } catch {
+    return {};
+  }
+}
+
+async function detectWallet(): Promise<WalletMeta | null> {
+  if (metaCache !== undefined) return metaCache;
+
+  for (const t of ["wallets", "cash_wallets", "dompet", "accounts"]) {
     const { data, error } = await supabaseServer.from(t).select("*").limit(1);
     if (!error) {
       const row: any = data?.[0];
-      const balanceCol = row ? (BALANCE_COLS.find((c) => c in row) ?? "balance") : "balance";
-      walletCache = { table: t, balanceCol };
-      return walletCache;
+      const balanceCol = row ? (BALANCE_COLS.find((c) => c in row) ?? null) : null;
+      if (balanceCol) {
+        metaCache = {
+          table: t,
+          balanceCol,
+          nameCol: row ? (["name", "label", "title"].find((c) => c in row) ?? null) : "name",
+          storeCol: row && "store_id" in row ? "store_id" : null,
+          typeCol: row ? (TYPE_COLS.find((c) => c in row) ?? null) : null,
+        };
+        return metaCache;
+      }
     }
   }
-  walletCache = null;
+
+  const defs = await listExposedTables();
+  for (const [table, def] of Object.entries(defs)) {
+    if (!KEYWORD.test(table)) continue;
+    const props: Record<string, any> = def?.properties || {};
+    const balanceCol = BALANCE_COLS.find((c) => c in props) || Object.keys(props).find((c) => /saldo|balance/i.test(c));
+    if (!balanceCol) continue;
+    metaCache = {
+      table,
+      balanceCol,
+      nameCol: ["name", "label", "title"].find((c) => c in props) ?? null,
+      storeCol: "store_id" in props ? "store_id" : null,
+      typeCol: TYPE_COLS.find((c) => c in props) ?? null,
+    };
+    return metaCache;
+  }
+
+  metaCache = null;
   return null;
 }
 
 export async function listWallets(storeId: string): Promise<Wallet[]> {
-  const d = await detectWallet();
-  if (!d) return [];
-  let res = await supabaseServer.from(d.table).select("*").eq("store_id", storeId);
-  if (res.error) res = await supabaseServer.from(d.table).select("*");
+  const m = await detectWallet();
+  if (!m) return [];
+  let res = m.storeCol
+    ? await supabaseServer.from(m.table).select("*").eq(m.storeCol, storeId)
+    : await supabaseServer.from(m.table).select("*");
+  if (res.error) res = await supabaseServer.from(m.table).select("*");
   if (res.error) return [];
-  return (res.data || []).map((w: any) => ({ id: w.id, name: w.name ?? w.label ?? "Dompet", balance: Number(w[d.balanceCol] ?? 0) }));
+  return (res.data || []).map((w: any) => ({
+    id: w.id,
+    name: (m.nameCol && w[m.nameCol]) || w.name || w.label || "Dompet",
+    balance: Number(w[m.balanceCol] ?? 0),
+    type: normType(w, m.typeCol),
+  }));
 }
 
 export function addDays(date: string, n: number) {
@@ -108,7 +170,7 @@ export async function computePayroll(storeId: string, endDate: string) {
     .select("id, employee_id, amount, wallet_name, period_start, period_end, days_count, paid_at, employees(name)")
     .eq("store_id", storeId).order("paid_at", { ascending: false }).limit(50);
   const ids = (hist || []).map((h: any) => h.id);
-  let itemsByPay = new Map<string, DayItem[]>();
+  const itemsByPay = new Map<string, DayItem[]>();
   if (ids.length) {
     const { data: its } = await supabaseServer.from("payroll_payment_items").select("*").in("payment_id", ids);
     for (const it of its || []) {
@@ -127,13 +189,21 @@ export async function computePayroll(storeId: string, endDate: string) {
 }
 
 export async function deductWallet(storeId: string, walletId: string, amount: number): Promise<{ ok: boolean; message?: string }> {
-  const d = await detectWallet();
-  if (!d) return { ok: false, message: "Tabel dompet tidak ditemukan." };
-  const { data: w, error } = await supabaseServer.from(d.table).select("*").eq("id", walletId).maybeSingle();
+  const m = await detectWallet();
+  if (!m) return { ok: false, message: "Tabel dompet tidak ditemukan." };
+  const { data: w, error } = await supabaseServer.from(m.table).select("*").eq("id", walletId).maybeSingle();
   if (error || !w) return { ok: false, message: "Dompet tidak ditemukan." };
-  const bal = Number((w as any)[d.balanceCol] ?? 0);
-  if (bal < amount) return { ok: false, message: `Saldo dompet tidak cukup (saldo ${bal.toLocaleString("id-ID")}).` };
-  const { error: up } = await supabaseServer.from(d.table).update({ [d.balanceCol]: bal - amount }).eq("id", walletId);
+
+  const bal = Number((w as any)[m.balanceCol] ?? 0);
+  const isLiability = normType(w, m.typeCol) === "liability";
+
+  if (!isLiability && bal < amount) {
+    return { ok: false, message: `Saldo dompet aset tidak cukup (saldo ${bal.toLocaleString("id-ID")}).` };
+  }
+
+  // aset: saldo berkurang · liability: saldo (hutang) bertambah
+  const newBal = isLiability ? bal + amount : bal - amount;
+  const { error: up } = await supabaseServer.from(m.table).update({ [m.balanceCol]: newBal }).eq("id", walletId);
   if (up) return { ok: false, message: up.message };
   return { ok: true };
 }

@@ -137,9 +137,9 @@ export async function getMenuProduksi(token: string): Promise<ActionResult> {
       .eq("store_id", s.storeId)
       .order("name"),
 
-    // [FIX] Nama FK eksplisit — ada 2 relasi ke employees (employee_id & validated_by)
+    // [FIX] FK eksplisit + alias validator untuk nama yang memvalidasi
     supabaseServer.from("production_orders")
-      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name)")
+      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name), validator:employees!production_orders_validated_by_fkey(name)")
       .eq("store_id", s.storeId)
       .order("created_at", { ascending: false })
       .limit(10),

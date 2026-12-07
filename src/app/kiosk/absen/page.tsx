@@ -10,10 +10,10 @@ export default async function KioskAbsenPage() {
   if (!storeId) redirect("/kiosk");
 
   return (
-    <div style={{ maxWidth: 560, margin: '0 auto', padding: '0 12px' }}>
-      <h1 style={{ textAlign: 'center' }}>Absen</h1>
-      <p style={{ textAlign: 'center', color: '#666' }}>Hadapkan wajah lalu tekan Absen. Klik pertama masuk, klik kedua pulang.</p>
-      <AbsenKiosk />
+    <div style={{ minHeight: "100vh", background: "#f6f4fa", padding: "20px 12px" }}>
+      <div style={{ maxWidth: 620, margin: "0 auto" }}>
+        <AbsenKiosk />
+      </div>
     </div>
   );
 }

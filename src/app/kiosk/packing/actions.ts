@@ -16,6 +16,7 @@ type ActionResult = {
   label?: string;
   pending?: any[];
   skus?: any[];
+  kemasan?: any[];
 };
 
 function dist(a: number[], b: number[]) {
@@ -40,6 +41,25 @@ async function todayAttendance(employeeId: string) {
   return data || null;
 }
 
+async function fetchKemasan(storeId: string): Promise<any[]> {
+  const candidates = ["packaging_materials", "packaging", "kemasan", "packaging_items"];
+  for (const table of candidates) {
+    const { data, error } = await supabaseServer.from(table).select("*").eq("store_id", storeId);
+    if (!error && data) {
+      return data
+        .map((r: any) => ({
+          id: r.id,
+          name: r.name ?? r.label ?? r.kode ?? "-",
+          unit: r.unit ?? r.satuan ?? "pcs",
+          stock_qty: Number(r.stock_qty ?? r.qty ?? r.stock ?? 0),
+          min_stock: Number(r.min_stock ?? r.min_qty ?? r.min ?? 0),
+        }))
+        .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+    }
+  }
+  return [];
+}
+
 export async function masukPacking(descriptor: number[]): Promise<ActionResult> {
   const storeId = await storeIdFromCookie();
   if (!storeId) return { ok: false, message: "Kiosk belum diaktivasi." };
@@ -50,28 +70,8 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
     .select("id, name, role, face_embedding, divisions(base_role, label)")
     .eq("store_id", storeId)
     .not("face_embedding", "is", null);
-
-  // [DIAGNOSTIK] kalau query error, tampilkan error aslinya
   if (error) return { ok: false, message: "Query enrollment gagal: " + error.message };
-
-  if (!emps || emps.length === 0) {
-    const { count: totalStore } = await supabaseServer
-      .from("employees")
-      .select("id", { count: "exact", head: true })
-      .eq("store_id", storeId);
-    const { count: totalEmbed } = await supabaseServer
-      .from("employees")
-      .select("id", { count: "exact", head: true })
-      .not("face_embedding", "is", null);
-    return {
-      ok: false,
-      message:
-        `Enrollment tidak ketemu. ` +
-        `Karyawan di store kiosk ini: ${totalStore ?? 0}. ` +
-        `Karyawan punya face_embedding (semua store): ${totalEmbed ?? 0}. ` +
-        `store_id kiosk: ${storeId}.`,
-    };
-  }
+  if (!emps || emps.length === 0) return { ok: false, message: "Belum ada enrollment wajah." };
 
   let best: any = null;
   let bd = Infinity;
@@ -81,25 +81,15 @@ export async function masukPacking(descriptor: number[]): Promise<ActionResult> 
       if (d < bd) { bd = d; best = e; }
     } catch {}
   }
-  if (!best || bd > FACE_THRESHOLD) {
-    return { ok: false, message: `Wajah tidak dikenali (jarak terdekat: ${bd === Infinity ? "-" : bd.toFixed(3)}).` };
-  }
+  if (!best || bd > FACE_THRESHOLD) return { ok: false, message: "Wajah tidak dikenali." };
 
   const div = best.divisions as any;
   const baseRole = div?.base_role as string | undefined;
   const isOwner = baseRole === "owner";
-
-  // [PERBAIKAN] owner bebas masuk; role lain tetap harus penjualan/packing
-  if (!isOwner && baseRole !== "penjualan") {
-    return { ok: false, message: `${best.name} bukan divisi penjualan/packing.` };
-  }
-
-  // [PERBAIKAN] owner tidak diblokir cek absen (biar bisa testing kiosk)
+  if (!isOwner && baseRole !== "penjualan") return { ok: false, message: `${best.name} bukan divisi penjualan/packing.` };
   if (!isOwner) {
     const att = await todayAttendance(best.id);
-    if (!att || !att.clock_in || att.clock_out) {
-      return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
-    }
+    if (!att || !att.clock_in || att.clock_out) return { ok: false, message: `${best.name} belum absen atau sudah clock out hari ini.` };
   }
 
   await supabaseServer.from("kiosk_sessions").delete().eq("employee_id", best.id).eq("scope", "packing");
@@ -129,13 +119,10 @@ async function requireSession(token: string) {
     return null;
   }
   if (ses.scope !== "packing") return null;
-
   const emp = ses.employees as any;
   const div = emp?.divisions as any;
   const baseRole = div?.base_role as string | undefined;
   const isOwner = baseRole === "owner";
-
-  // [PERBAIKAN] aturan sama seperti masukPacking
   if (!isOwner && baseRole !== "penjualan") return null;
   if (!isOwner) {
     const att = await todayAttendance(ses.employee_id);
@@ -144,7 +131,6 @@ async function requireSession(token: string) {
       return null;
     }
   }
-
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
   await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);
   return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name as string, label: (div?.label || "Penjualan") as string };
@@ -153,18 +139,29 @@ async function requireSession(token: string) {
 export async function getMenuPacking(token: string): Promise<ActionResult> {
   const s = await requireSession(token);
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
-  const [{ data: pending }, { data: skus }] = await Promise.all([
+
+  const [{ data: pending }, { data: skusRaw }, kemasan] = await Promise.all([
     supabaseServer.from("production_orders")
-      .select("id, created_at, qty_produced, note, products(name), employees(name)")
+      .select("id, created_at, qty_produced, note, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name)")
       .eq("store_id", s.storeId)
       .eq("status", "pending")
       .order("created_at", { ascending: true }),
     supabaseServer.from("skus")
-      .select("id, sku_code, stock_qty, min_stock, products(name)")
+      .select("id, sku_code, stock_qty, min_stock, product_id")
       .eq("store_id", s.storeId)
       .order("sku_code"),
+    fetchKemasan(s.storeId),
   ]);
-  return { ok: true, message: "", name: s.name, label: s.label, pending: pending || [], skus: skus || [] };
+
+  const ids = (skusRaw || []).map((x: any) => x.product_id).filter(Boolean);
+  let prodMap = new Map<string, string>();
+  if (ids.length) {
+    const { data: prods } = await supabaseServer.from("products").select("id, name").in("id", ids);
+    prodMap = new Map((prods || []).map((p: any) => [p.id, p.name]));
+  }
+  const skus = (skusRaw || []).map((x: any) => ({ ...x, product_name: prodMap.get(x.product_id) || x.sku_code }));
+
+  return { ok: true, message: "", name: s.name, label: s.label, pending: pending || [], skus, kemasan };
 }
 
 export async function validasiKiosk(token: string, productionId: string, wasteQty: number, wasteReason: string): Promise<ActionResult> {

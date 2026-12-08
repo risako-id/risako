@@ -22,13 +22,11 @@ export default function SettledTable({ settlements }: { settlements: any[] }) {
     return { bg: "#eeeeee", color: "#666", label: status };
   };
 
-  const potongan = (s: any) => Number(s.platform_fee || 0) + Number(s.discount_amount || 0) + Number(s.other_amount || 0);
-
   return (
     <div className="card" style={{ padding: 0 }}>
       <table>
         <thead>
-          <tr><th>Waktu Settle</th><th>ID Pesanan</th><th>Toko / Channel</th><th>Nominal Cair (Net)</th><th>Status</th><th></th></tr>
+          <tr><th>Waktu Settle</th><th>ID Pesanan</th><th>Toko / Channel</th><th>Harga Jual Riil (Net)</th><th>Status</th><th></th></tr>
         </thead>
         <tbody>
           {settlements?.map((s: any) => {
@@ -52,23 +50,30 @@ export default function SettledTable({ settlements }: { settlements: any[] }) {
 
       {sel && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1200, padding: 16 }} onClick={() => setSel(null)}>
-          <div style={{ background: "#fff", borderRadius: 12, padding: 24, width: "100%", maxWidth: 420, boxShadow: "0 10px 40px rgba(0,0,0,0.25)" }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: "0 0 4px" }}>Rincian Settlement</h3>
+          <div style={{ background: "#fff", borderRadius: 12, padding: 24, width: "100%", maxWidth: 420, boxShadow: "0 10px 40px rgba(0,0,0,0.25)", color: "#241f31" }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: "0 0 4px" }}>Harga Jual Riil Pesanan</h3>
             <p style={{ margin: "0 0 14px", color: "#666", fontSize: "0.82rem" }}>{sel.orders?.external_order_id || sel.external_settlement_id} · {formatDate(sel.settled_at)}</p>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
-              <tbody>
-                <tr><td style={{ padding: "6px 0", color: "#666" }}>Gross</td><td style={{ padding: "6px 0", textAlign: "right" }}>{rp(Number(sel.gross_amount))}</td></tr>
-                <tr><td style={{ padding: "6px 0", color: "#666" }}>Komisi/fee platform</td><td style={{ padding: "6px 0", textAlign: "right", color: "#c62828" }}>− {rp(Number(sel.platform_fee || 0))}</td></tr>
-                <tr><td style={{ padding: "6px 0", color: "#666" }}>Voucher/diskon</td><td style={{ padding: "6px 0", textAlign: "right", color: "#c62828" }}>− {rp(Number(sel.discount_amount || 0))}</td></tr>
-                <tr><td style={{ padding: "6px 0", color: "#666" }}>Penyesuaian lain</td><td style={{ padding: "6px 0", textAlign: "right", color: "#c62828" }}>− {rp(Number(sel.other_amount || 0))}</td></tr>
-                <tr style={{ borderTop: "2px solid #241f31" }}>
-                  <td style={{ padding: "8px 0", fontWeight: 800 }}>Net cair (pendapatan)</td>
-                  <td style={{ padding: "8px 0", textAlign: "right", fontWeight: 800, color: "#2e7d32" }}>{rp(Number(sel.net_amount))}</td>
-                </tr>
-                <tr><td style={{ padding: "6px 0", color: "#666" }}>Total potongan</td><td style={{ padding: "6px 0", textAlign: "right" }}>{rp(potongan(sel))}</td></tr>
-                <tr><td style={{ padding: "6px 0", color: "#666" }}>Status ledger</td><td style={{ padding: "6px 0", textAlign: "right", fontWeight: 700, color: sel.ledger_posted ? "#2e7d32" : "#ef6c00" }}>{sel.ledger_posted ? "masuk buku" : "menunggu"}</td></tr>
-              </tbody>
-            </table>
+
+            <div style={{ background: "#e8f5e9", border: "1px solid #c8e6c9", borderRadius: 10, padding: "12px 14px", marginBottom: 12 }}>
+              <small style={{ display: "block", fontSize: ".68rem", letterSpacing: ".6px", textTransform: "uppercase", color: "#2e7d32", fontWeight: 700 }}>Uang riil masuk (acuan harga jual)</small>
+              <strong style={{ fontSize: "1.35rem", color: "#2e7d32" }}>{rp(Number(sel.net_amount))}</strong>
+            </div>
+
+            {(Number(sel.gross_amount) > 0 || Number(sel.platform_fee) > 0 || Number(sel.discount_amount) > 0 || Number(sel.other_amount) > 0) && (
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.84rem" }}>
+                <tbody>
+                  <tr><td style={{ padding: "5px 0", color: "#666" }}>Gross (dari platform)</td><td style={{ padding: "5px 0", textAlign: "right" }}>{rp(Number(sel.gross_amount || 0))}</td></tr>
+                  {Number(sel.platform_fee) > 0 && <tr><td style={{ padding: "5px 0", color: "#666" }}>Komisi/fee</td><td style={{ padding: "5px 0", textAlign: "right", color: "#c62828" }}>− {rp(Number(sel.platform_fee))}</td></tr>}
+                  {Number(sel.discount_amount) > 0 && <tr><td style={{ padding: "5px 0", color: "#666" }}>Voucher/diskon</td><td style={{ padding: "5px 0", textAlign: "right", color: "#c62828" }}>− {rp(Number(sel.discount_amount))}</td></tr>}
+                  {Number(sel.other_amount) > 0 && <tr><td style={{ padding: "5px 0", color: "#666" }}>Penyesuaian lain</td><td style={{ padding: "5px 0", textAlign: "right", color: "#c62828" }}>− {rp(Number(sel.other_amount))}</td></tr>}
+                </tbody>
+              </table>
+            )}
+
+            <p style={{ margin: "10px 0 0", fontSize: "0.78rem", color: "#94a3b8" }}>
+              Status ledger: <strong style={{ color: sel.ledger_posted ? "#2e7d32" : "#ef6c00" }}>{sel.ledger_posted ? "masuk buku" : "menunggu"}</strong> · Rincian di atas baca-sola dari API, bukan input manual.
+            </p>
+
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
               <button onClick={() => setSel(null)} style={{ padding: "9px 16px", border: "none", borderRadius: 8, background: "#e5e1ea", color: "#3a3444", fontWeight: 700, cursor: "pointer" }}>Tutup</button>
             </div>

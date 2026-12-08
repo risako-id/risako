@@ -27,17 +27,6 @@ export async function prepareChannel(fd: FormData) {
   refresh();
 }
 
-export async function setChannelPairing(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const plat = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
-  const target = await getAccount(String(fd.get("target_account_id") || ""), storeId);
-  if (plat.kind !== "platform") throw new Error("Sumber harus dompet saldo platform.");
-  if (target.type === "liability" || target.kind === "platform" || target.kind === "transit") throw new Error("Tujuan withdraw harus kas/bank.");
-  await supabaseServer.from("cash_accounts").update({ withdraw_target_id: target.id }).eq("id", plat.id);
-  refresh();
-}
-
-// Backup cron: menjalankan mesin sync yang sama, dengan jendela tarik pilihan
 export async function syncFinanceManual(fd: FormData) {
   const role = await getCurrentRole();
   if (role !== "owner") throw new Error("Hanya owner yang boleh menjalankan sync.");

@@ -1,8 +1,9 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
-import { getActiveStoreId } from "@/lib/auth/role";
-import { ensurePlatformWallet, postSettlementLedger, postWithdrawalFull } from "@/lib/finance-posting";
+import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
+import { ensurePlatformWallet } from "@/lib/finance-posting";
+import { runTikTokFinanceSync } from "@/lib/tiktok-finance-sync";
 
 function refresh() {
   revalidatePath("/pesanan"); revalidatePath("/keuangan"); revalidatePath("/dompet"); revalidatePath("/laporan");
@@ -14,12 +15,10 @@ async function getAccount(accountId: string, storeId: string) {
   return data as any;
 }
 
-// Dipanggil wizard sebelum OAuth: buat dompet platform default + simpan pasangan withdraw
 export async function prepareChannel(fd: FormData) {
   const storeId = await getActiveStoreId();
   const platformKey = String(fd.get("platform") || "tiktok");
-  const targetId = String(fd.get("target_account_id") || "");
-  const target = await getAccount(targetId, storeId);
+  const target = await getAccount(String(fd.get("target_account_id") || ""), storeId);
   if (target.type === "liability" || target.kind === "platform" || target.kind === "transit") {
     throw new Error("Tujuan withdraw harus dompet kas/bank.");
   }
@@ -28,68 +27,25 @@ export async function prepareChannel(fd: FormData) {
   refresh();
 }
 
-// Override pasangan per channel (dompet level shop)
 export async function setChannelPairing(fd: FormData) {
   const storeId = await getActiveStoreId();
   const plat = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
   const target = await getAccount(String(fd.get("target_account_id") || ""), storeId);
   if (plat.kind !== "platform") throw new Error("Sumber harus dompet saldo platform.");
-  if (target.type === "liability" || target.kind !== "cash" && target.kind !== "bank") throw new Error("Tujuan withdraw harus kas/bank.");
+  if (target.type === "liability" || target.kind === "platform" || target.kind === "transit") throw new Error("Tujuan withdraw harus kas/bank.");
   await supabaseServer.from("cash_accounts").update({ withdraw_target_id: target.id }).eq("id", plat.id);
   refresh();
 }
 
-// Settlement manual untuk platform tanpa API / koreksi
-export async function catatSettlementManual(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const wallet = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
-  if (wallet.kind !== "platform") throw new Error("Pilih dompet saldo platform.");
-  const gross = Number(fd.get("gross") || 0);
-  const fee = Number(fd.get("fee") || 0);
-  const discount = Number(fd.get("discount") || 0);
-  const other = Number(fd.get("other") || 0);
-  const net = gross - fee - discount - other;
-  if (net <= 0) throw new Error("Net harus lebih dari 0.");
-  const { data: plat } = await supabaseServer.from("platforms").select("id").eq("name", wallet.platform).maybeSingle();
-  const { data: row, error } = await supabaseServer.from("settlements").insert({
-    external_settlement_id: `manual-${Date.now()}`, order_id: null, store_id: storeId,
-    platform_id: plat?.id || null, shop_id: wallet.shop_id || null,
-    gross_amount: gross, platform_fee: fee, discount_amount: discount, other_amount: other,
-    net_amount: net, status: "SETTLED", settled_at: new Date().toISOString(), ledger_posted: false,
-  }).select("id").single();
-  if (error) throw new Error(error.message);
-  await postSettlementLedger(supabaseServer, { storeId, settlementId: row.id, walletId: wallet.id, net, description: `Settlement manual ${wallet.platform} (net)` });
+// Backup cron: menjalankan mesin sync yang sama, dengan jendela tarik pilihan
+export async function syncFinanceManual(fd: FormData) {
+  const role = await getCurrentRole();
+  if (role !== "owner") throw new Error("Hanya owner yang boleh menjalankan sync.");
+  const lookback = String(fd.get("lookback") || "auto");
+  const map: Record<string, number> = { "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400 };
+  const summary = await runTikTokFinanceSync(supabaseServer, map[lookback]);
   refresh();
-}
-
-// Withdraw manual: langsung dua tahap (platform -> transit -> bank)
-export async function withdrawManual(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const wallet = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
-  if (wallet.kind !== "platform") throw new Error("Sumber harus dompet saldo platform.");
-  let targetId = String(fd.get("target_account_id") || "");
-  if (!targetId) targetId = wallet.withdraw_target_id || "";
-  if (!targetId) throw new Error("Pasangkan dulu dompet tujuan withdraw untuk channel ini.");
-  const target = await getAccount(targetId, storeId);
-  const amount = Number(fd.get("amount") || 0);
-  if (amount <= 0) throw new Error("Jumlah withdraw harus lebih dari 0.");
-  if (amount > Number(wallet.balance || 0)) throw new Error("Saldo platform tidak cukup.");
-  const transit = await supabaseServer.from("cash_accounts").select("*")
-    .eq("store_id", storeId).eq("kind", "transit").eq("platform", wallet.platform)
-    .eq("shop_id", wallet.shop_id || null).maybeSingle();
-  const transitRow = transit.data || await ensureTransitFor(storeId, wallet.platform, wallet.shop_id || null);
-  const { data: row, error } = await supabaseServer.from("withdrawals").insert({
-    external_withdrawal_id: `manual-${Date.now()}`, store_id: storeId, shop_id: wallet.shop_id || null,
-    amount, status: "COMPLETED", created_at: new Date().toISOString(), ledger_stage: "none",
-  }).select("id").single();
-  if (error) throw new Error(error.message);
-  await postWithdrawalFull(supabaseServer, { storeId, withdrawalId: row.id, walletId: wallet.id, transitId: transitRow.id, targetId: target.id, amount, description: `Withdraw manual ${wallet.name} ke ${target.name}` });
-  refresh();
-}
-
-async function ensureTransitFor(storeId: string, platformKey: string, shopId: string | null) {
-  const { ensureTransitWallet } = await import("@/lib/finance-posting");
-  return ensureTransitWallet(supabaseServer, storeId, platformKey, shopId);
+  return summary;
 }
 
 export async function simulasiPesanan(fd: FormData) {

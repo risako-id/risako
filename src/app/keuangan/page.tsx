@@ -16,7 +16,10 @@ export default async function KeuanganPage() {
   const storeId = await getActiveStoreId();
 
   const { data: accounts } = await supabaseServer
-    .from("cash_accounts").select("*").eq("store_id", storeId).order("name");
+    .from("cash_accounts")
+    .select("*")
+    .eq("store_id", storeId)
+    .order("name");
 
   const all = accounts || [];
   const cashBank = all.filter((a) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit");

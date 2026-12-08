@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { getValidTikTokToken } from '@/lib/tiktok';
+// [BARU] Helper penulisan ledger dompet platform (satu writer tunggal)
+import { ensurePlatformWallet, postSettlementLedger, postWithdrawalLedger } from '@/lib/finance-posting';
 
 export const dynamic = 'force-dynamic';
 
@@ -124,7 +126,8 @@ export async function GET(request: Request) {
           for (const [extOrderId, sums] of orderTxMap.entries()) {
             const internalOrderId = orderMap.get(extOrderId) || null;
 
-            const { error: upsertError } = await supabase.from('settlements').upsert({
+            // [BARU] .select() supaya kita tahu apakah baris ini baru / belum masuk ledger
+            const { data: upRow, error: upsertError } = await supabase.from('settlements').upsert({
               external_settlement_id: `${stmt.statement_id}-${extOrderId}`,
               order_id: internalOrderId,
               store_id: token.store_id,
@@ -135,13 +138,30 @@ export async function GET(request: Request) {
               net_amount: sums.net,
               status: 'SETTLED',
               settled_at: sums.settle_time ? new Date(sums.settle_time * 1000).toISOString() : null,
-            }, { onConflict: 'external_settlement_id' });
+            }, { onConflict: 'external_settlement_id' }).select('id, ledger_posted, net_amount').maybeSingle();
 
             if (upsertError) { hasShopError = true; console.error(`Upsert ${extOrderId}:`, upsertError.message); }
             else {
               settledOrderIds.add(extOrderId);
               // FIX: Hapus baris estimasi UNSETTLED milik order ini (sudah naik kelas jadi SETTLED)
               await supabase.from('settlements').delete().eq('external_settlement_id', `unsettled-${extOrderId}`);
+
+              // [BARU] Tulis ledger sekali saja: saldo platform + pendapatan net
+              if (upRow && !upRow.ledger_posted) {
+                try {
+                  const wallet = await ensurePlatformWallet(supabase, token.store_id, 'tiktok', token.shop_id);
+                  await postSettlementLedger(supabase, {
+                    storeId: token.store_id,
+                    settlementId: upRow.id,
+                    walletId: wallet.id,
+                    net: Number(upRow.net_amount),
+                    description: `Settlement TikTok ${extOrderId} (net)`,
+                  });
+                } catch (ledErr: any) {
+                  hasShopError = true;
+                  console.error(`Ledger settlement ${extOrderId}:`, ledErr.message);
+                }
+              }
             }
             processed++;
           }
@@ -241,17 +261,42 @@ export async function GET(request: Request) {
           const amount = parseFloat(p.amount ?? p.payment_amount ?? p.withdraw_amount ?? '0');
           const createdAt = p.create_time ? new Date(Number(p.create_time) * 1000).toISOString() : new Date().toISOString();
 
-          const { error: wdError } = await supabase.from('withdrawals').upsert({
+          // [BARU] .select() supaya kita tahu status akhir & apakah sudah masuk ledger
+          const { data: wdRow, error: wdError } = await supabase.from('withdrawals').upsert({
             external_withdrawal_id: String(extId),
             store_id: token.store_id,
             shop_id: token.shop_id,
             amount,
             status,
             created_at: createdAt,
-          }, { onConflict: 'external_withdrawal_id' });
+          }, { onConflict: 'external_withdrawal_id' }).select('id, ledger_posted, status, amount').maybeSingle();
 
           if (wdError) { hasShopError = true; console.error(`Upsert payment ${extId}:`, wdError.message); }
-          else { grandWithdrawals++; processed++; }
+          else {
+            grandWithdrawals++; processed++;
+
+            // [BARU] Saat COMPLETED (termasuk transisi PENDING→COMPLETED), pindahkan saldo platform → dompet tujuan
+            if (wdRow && wdRow.status === 'COMPLETED' && !wdRow.ledger_posted) {
+              try {
+                const wallet = await ensurePlatformWallet(supabase, token.store_id, 'tiktok', token.shop_id);
+                if (wallet.withdraw_target_id) {
+                  await postWithdrawalLedger(supabase, {
+                    storeId: token.store_id,
+                    withdrawalId: wdRow.id,
+                    walletId: wallet.id,
+                    targetId: wallet.withdraw_target_id,
+                    amount: Number(wdRow.amount),
+                    description: `Withdraw TikTok ••••${String(token.shop_id).slice(-4)} ke dompet tujuan`,
+                  });
+                } else {
+                  console.error(`Withdrawal ${extId} menunggu pasangan dompet tujuan di /keuangan.`);
+                }
+              } catch (ledErr: any) {
+                hasShopError = true;
+                console.error(`Ledger withdrawal ${extId}:`, ledErr.message);
+              }
+            }
+          }
         }
       } catch (payErr: any) {
         hasShopError = true;

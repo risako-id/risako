@@ -2,9 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId } from "@/lib/auth/role";
-import { ensurePlatformWallet, postSettlementLedger, postWithdrawalLedger, processPendingLedger, PLATFORM_LABELS } from "@/lib/finance-posting";
-
-export const PLATFORMS = Object.entries(PLATFORM_LABELS).map(([key, label]) => ({ key, label }));
+import { ensurePlatformWallet, postSettlementLedger, postWithdrawalLedger, processPendingLedger, PLATFORMS } from "@/lib/finance-posting";
 
 async function getAccount(accountId: string, storeId: string) {
   const { data } = await supabaseServer.from("cash_accounts").select("*").eq("id", accountId).eq("store_id", storeId).maybeSingle();
@@ -35,7 +33,6 @@ export async function setWithdrawTarget(fd: FormData) {
   refresh();
 }
 
-// Settlement manual (koreksi / platform tanpa API). Sumber tabel sama dengan cron: settlements.
 export async function catatSettlementPlatform(fd: FormData) {
   const storeId = await getActiveStoreId();
   const wallet = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
@@ -58,7 +55,6 @@ export async function catatSettlementPlatform(fd: FormData) {
   refresh();
 }
 
-// Withdraw manual. Sumber tabel sama dengan cron: withdrawals.
 export async function withdrawPlatform(fd: FormData) {
   const storeId = await getActiveStoreId();
   const wallet = await getAccount(String(fd.get("platform_account_id") || ""), storeId);

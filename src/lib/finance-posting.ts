@@ -4,6 +4,8 @@ export const PLATFORM_LABELS: Record<string, string> = {
   tiktok: "TikTok Shop", shopee: "Shopee", tokopedia: "Tokopedia", lazada: "Lazada",
 };
 
+export const PLATFORMS = Object.entries(PLATFORM_LABELS).map(([key, label]) => ({ key, label }));
+
 export async function ensurePlatformWallet(sb: SupabaseClient, storeId: string, platformKey: string, shopId: string | null) {
   const label = PLATFORM_LABELS[platformKey] || platformKey;
   const suffix = shopId ? ` ••••${String(shopId).slice(-4)}` : "";
@@ -39,7 +41,6 @@ export async function postWithdrawalLedger(sb: SupabaseClient, a: { storeId: str
   if (ue) throw new Error(ue.message);
 }
 
-// Catch-up: proses baris SETTLED/COMPLETED yang belum masuk ledger (mis. dulu belum ada pasangan dompet)
 export async function processPendingLedger(sb: SupabaseClient, storeId: string) {
   const { data: plats } = await sb.from("platforms").select("id, name");
   const platKey = new Map((plats || []).map((p: any) => [p.id, String(p.name).toLowerCase()]));

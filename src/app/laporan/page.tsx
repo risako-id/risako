@@ -1,107 +1,85 @@
 import { supabaseServer } from "@/lib/supabase-server";
-import { getCurrentRole } from "@/lib/auth/role";
+import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
+import LaporanPanel from "@/components/laporan/LaporanPanel";
 
 export const dynamic = "force-dynamic";
 
-export default async function LaporanPage() {
-  // SATPAM: Hanya Owner yang boleh melihat laporan keuangan
+function addDays(date: string, n: number) {
+  const d = new Date(date + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const isDate = (s: string | undefined) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+export default async function LaporanPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
   const role = await getCurrentRole();
   if (role !== "owner") redirect("/");
+  const storeId = await getActiveStoreId();
+  const sp = await searchParams;
 
-  // Ambil semua pesanan beserta item dan platformnya
-  const { data: orders } = await supabaseServer
-    .from("orders")
-    .select(`
-      id, external_order_id, created_at, status,
-      platforms (name),
-      order_items (quantity, unit_price, historical_cost, skus (sku_code, products(name)))
-    `)
-    .order("created_at", { ascending: false });
+  const today = new Date().toISOString().slice(0, 10);
+  const from = isDate(sp.from) ? (sp.from as string) : today.slice(0, 8) + "01";
+  const to = isDate(sp.to) ? (sp.to as string) : today;
+  const startISO = `${from}T00:00:00.000Z`;
+  const endISO = `${addDays(to, 1)}T00:00:00.000Z`;
 
-  let totalOmzet = 0;
-  let totalHpp = 0;
+  const [{ data: tx }, { data: raws }, { data: pkgs }, { data: purch }, { data: pays }] = await Promise.all([
+    supabaseServer.from("cash_transactions").select("*").eq("store_id", storeId).gte("created_at", startISO).lt("created_at", endISO),
+    supabaseServer.from("raw_materials").select("stock_qty, avg_cost").eq("store_id", storeId),
+    supabaseServer.from("packaging_materials").select("stock_qty, avg_cost").eq("store_id", storeId),
+    supabaseServer.from("purchases").select("total_price, created_at").eq("store_id", storeId).gte("created_at", startISO).lt("created_at", endISO),
+    supabaseServer.from("payroll_payments").select("amount, paid_at").eq("store_id", storeId).gte("paid_at", startISO).lt("paid_at", endISO),
+  ]);
 
-  // Hitung total Omzet dan HPP dari semua pesanan
-  const reportData = (orders || []).map(order => {
-    let orderOmzet = 0;
-    let orderHpp = 0;
+  const inMap = new Map<string, number>();
+  const outMap = new Map<string, number>();
+  const dayMap = new Map<string, { in: number; out: number }>();
+  for (let d = from; d <= to; d = addDays(d, 1)) dayMap.set(d, { in: 0, out: 0 });
 
-    order.order_items?.forEach((item: any) => {
-      orderOmzet += item.quantity * Number(item.unit_price);
-      orderHpp += item.quantity * Number(item.historical_cost);
-    });
+  let totalIn = 0, totalOut = 0;
+  const recent: any[] = [];
+  for (const t of tx || []) {
+    const amt = Number(t.amount || 0);
+    const cat = String(t.category || "lainnya");
+    const day = String(t.created_at || "").slice(0, 10);
+    if (t.type === "in") {
+      totalIn += amt;
+      inMap.set(cat, (inMap.get(cat) || 0) + amt);
+      if (dayMap.has(day)) dayMap.get(day)!.in += amt;
+    } else {
+      totalOut += amt;
+      outMap.set(cat, (outMap.get(cat) || 0) + amt);
+      if (dayMap.has(day)) dayMap.get(day)!.out += amt;
+    }
+    recent.push({ day, type: t.type, category: cat, description: t.description || "-", amount: amt });
+  }
+  recent.sort((a, b) => (a.day < b.day ? 1 : -1));
 
-    totalOmzet += orderOmzet;
-    totalHpp += orderHpp;
-
-    return {
-      ...order,
-      orderOmzet,
-      orderHpp,
-      orderProfit: orderOmzet - orderHpp
-    };
-  });
-
-  const grossProfit = totalOmzet - totalHpp;
+  const inRows = [...inMap.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+  const outRows = [...outMap.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+  const trend = [...dayMap.entries()].map(([date, v]) => ({ date, ...v, net: v.in - v.out }));
+  const net = totalIn - totalOut;
+  const margin = totalIn > 0 ? (net / totalIn) * 100 : 0;
+  const valRaw = (raws || []).reduce((s: number, r: any) => s + Number(r.stock_qty || 0) * Number(r.avg_cost || 0), 0);
+  const valPkg = (pkgs || []).reduce((s: number, r: any) => s + Number(r.stock_qty || 0) * Number(r.avg_cost || 0), 0);
+  const purchaseTotal = (purch || []).reduce((s: number, p: any) => s + Number(p.total_price || 0), 0);
+  const payrollTotal = (pays || []).reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
 
   return (
-    <div>
-      <h1>Laporan Laba Kotor</h1>
-      <p style={{ color: '#666', marginTop: '-10px' }}>Ringkasan pendapatan dari seluruh transaksi (Online & Offline).</p>
-
-      {/* KARTU RINGKASAN */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', marginBottom: '30px', marginTop: '20px' }}>
-        <div className="card" style={{ borderLeft: '4px solid #1565c0', margin: 0 }}>
-          <p style={{ margin: 0, color: '#666', fontSize: '0.9rem' }}>Total Omzet</p>
-          <h2 style={{ margin: '5px 0 0 0', color: '#1565c0' }}>Rp {totalOmzet.toLocaleString('id-ID')}</h2>
-        </div>
-        <div className="card" style={{ borderLeft: '4px solid #c62828', margin: 0 }}>
-          <p style={{ margin: 0, color: '#666', fontSize: '0.9rem' }}>Total HPP (Modal)</p>
-          <h2 style={{ margin: '5px 0 0 0', color: '#c62828' }}>Rp {totalHpp.toLocaleString('id-ID')}</h2>
-        </div>
-        <div className="card" style={{ borderLeft: '4px solid #2e7d32', margin: 0 }}>
-          <p style={{ margin: 0, color: '#666', fontSize: '0.9rem' }}>Laba Kotor</p>
-          <h2 style={{ margin: '5px 0 0 0', color: '#2e7d32' }}>Rp {grossProfit.toLocaleString('id-ID')}</h2>
-        </div>
-      </div>
-
-      <h2>Rincian Transaksi</h2>
-      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-        <table>
-          <thead>
-            <tr>
-              <th>Tanggal</th>
-              <th>Platform</th>
-              <th>Produk</th>
-              <th>Qty</th>
-              <th>Omzet (Rp)</th>
-              <th>HPP (Rp)</th>
-              <th>Laba Kotor (Rp)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reportData.map((order) => (
-              <tr key={order.id}>
-                <td>{new Date(order.created_at).toLocaleDateString('id-ID')}</td>
-                <td><span style={{ fontSize: '0.8rem', background: '#eee', padding: '2px 6px', borderRadius: '4px', textTransform: 'capitalize' }}>{(order.platforms as any)?.name}</span></td>
-                <td>
-                  {order.order_items?.map((item: any, i: number) => (
-                    <div key={i}>{item.skus?.products?.name} <small>({item.skus?.sku_code})</small></div>
-                  ))}
-                </td>
-                <td>{order.order_items?.[0]?.quantity}</td>
-                <td style={{ color: '#1565c0' }}>{order.orderOmzet.toLocaleString('id-ID')}</td>
-                <td style={{ color: '#c62828' }}>{order.orderHpp.toLocaleString('id-ID')}</td>
-                <td style={{ color: '#2e7d32', fontWeight: 'bold' }}>{order.orderProfit.toLocaleString('id-ID')}</td>
-              </tr>
-            ))}
-            {reportData.length === 0 && (
-              <tr><td colSpan={7} style={{ textAlign: 'center', color: '#888' }}>Belum ada data penjualan.</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+    <div style={{ maxWidth: 1020, margin: "0 auto", padding: "0 12px 60px" }}>
+      <h1 style={{ marginBottom: 4 }}>Laporan Laba</h1>
+      <p style={{ color: "#666", marginTop: 0, marginBottom: 18 }}>
+        Basis kas: semua uang masuk & keluar tercatat di ledger dompet. Laba = masuk − keluar pada periode terpilih.
+      </p>
+      <LaporanPanel
+        from={from} to={to}
+        inRows={inRows} outRows={outRows}
+        totalIn={totalIn} totalOut={totalOut} net={net} margin={margin}
+        trend={trend} recent={recent.slice(0, 40)}
+        valRaw={valRaw} valPkg={valPkg}
+        purchaseTotal={purchaseTotal} payrollTotal={payrollTotal}
+      />
     </div>
   );
 }

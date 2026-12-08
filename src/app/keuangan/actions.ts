@@ -2,14 +2,14 @@
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId } from "@/lib/auth/role";
-import { ensurePlatformWallet, postSettlementLedger, postWithdrawalLedger, processPendingLedger, PLATFORMS } from "@/lib/finance-posting";
+import { ensurePlatformWallet, processPendingLedger, PLATFORMS } from "@/lib/finance-posting";
 
 async function getAccount(accountId: string, storeId: string) {
   const { data } = await supabaseServer.from("cash_accounts").select("*").eq("id", accountId).eq("store_id", storeId).maybeSingle();
   if (!data) throw new Error("Dompet tidak ditemukan di toko aktif.");
   return data as any;
 }
-const isCashBank = (a: any) => a.type !== "liability" && a.kind !== "platform";
+const isCashBank = (a: any) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit";
 const isPlatform = (a: any) => a.type !== "liability" && a.kind === "platform";
 const isLiability = (a: any) => a.type === "liability";
 
@@ -30,49 +30,6 @@ export async function setWithdrawTarget(fd: FormData) {
   if (!isPlatform(plat)) throw new Error("Sumber harus dompet saldo platform.");
   if (!isCashBank(target)) throw new Error("Tujuan withdraw harus kas/bank.");
   await supabaseServer.from("cash_accounts").update({ withdraw_target_id: target.id }).eq("id", plat.id);
-  refresh();
-}
-
-export async function catatSettlementPlatform(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const wallet = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
-  if (!isPlatform(wallet)) throw new Error("Pilih dompet saldo platform.");
-  const gross = Number(fd.get("gross") || 0);
-  const fee = Number(fd.get("fee") || 0);
-  const discount = Number(fd.get("discount") || 0);
-  const other = Number(fd.get("other") || 0);
-  const net = gross - fee - discount - other;
-  if (net <= 0) throw new Error("Net harus lebih dari 0.");
-  const { data: plat } = await supabaseServer.from("platforms").select("id").eq("name", wallet.platform).maybeSingle();
-  const { data: row, error } = await supabaseServer.from("settlements").insert({
-    external_settlement_id: `manual-${Date.now()}`, order_id: null, store_id: storeId,
-    platform_id: plat?.id || null, shop_id: wallet.shop_id || null,
-    gross_amount: gross, platform_fee: fee, discount_amount: discount, other_amount: other,
-    net_amount: net, status: "SETTLED", settled_at: new Date().toISOString(), ledger_posted: false,
-  }).select("id").single();
-  if (error) throw new Error(error.message);
-  await postSettlementLedger(supabaseServer, { storeId, settlementId: row.id, walletId: wallet.id, net, description: `Settlement manual ${wallet.platform} (net)` });
-  refresh();
-}
-
-export async function withdrawPlatform(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const wallet = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
-  if (!isPlatform(wallet)) throw new Error("Sumber harus dompet saldo platform.");
-  let targetId = String(fd.get("target_account_id") || "");
-  if (!targetId) targetId = wallet.withdraw_target_id || "";
-  if (!targetId) throw new Error("Pasangkan dulu dompet tujuan withdraw untuk channel ini.");
-  const target = await getAccount(targetId, storeId);
-  if (!isCashBank(target)) throw new Error("Tujuan withdraw harus kas/bank.");
-  const amount = Number(fd.get("amount") || 0);
-  if (amount <= 0) throw new Error("Jumlah withdraw harus lebih dari 0.");
-  if (amount > Number(wallet.balance || 0)) throw new Error("Saldo platform tidak cukup.");
-  const { data: row, error } = await supabaseServer.from("withdrawals").insert({
-    external_withdrawal_id: `manual-${Date.now()}`, store_id: storeId, shop_id: wallet.shop_id || null,
-    amount, status: "COMPLETED", created_at: new Date().toISOString(), ledger_posted: false,
-  }).select("id").single();
-  if (error) throw new Error(error.message);
-  await postWithdrawalLedger(supabaseServer, { storeId, withdrawalId: row.id, walletId: wallet.id, targetId, amount, description: `Withdraw ${wallet.name} ke ${target.name}` });
   refresh();
 }
 

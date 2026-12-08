@@ -1,13 +1,13 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { sinkronPlatformWallets, setWithdrawTarget, catatSettlementPlatform, withdrawPlatform, transferAntarDompet, prosesLedgerTertunda, PLATFORMS } from "@/app/keuangan/actions";
+import { sinkronPlatformWallets, setWithdrawTarget, catatSettlementPlatform, withdrawPlatform, transferAntarDompet, prosesLedgerTertunda } from "@/app/keuangan/actions";
 
 function rp(n: number) { return "Rp " + Math.round(n).toLocaleString("id-ID"); }
 
 export default function PlatformPanel({ platforms, cashBank, settlements }: { platforms: any[]; cashBank: any[]; settlements: any[] }) {
   const router = useRouter();
-  const [st, setSt] = useState({ platform: "", order_ref: "", gross: "", fee: "", discount: "", other: "", note: "" });
+  const [st, setSt] = useState({ platform: "", gross: "", fee: "", discount: "", other: "", note: "" });
   const [wd, setWd] = useState({ platform: "", target: "", amount: "", note: "" });
   const [tf, setTf] = useState({ source: "", target: "", amount: "", note: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -50,7 +50,7 @@ export default function PlatformPanel({ platforms, cashBank, settlements }: { pl
         </div>
 
         <div className="ku-duo">
-          <form className="ku-form" onSubmit={(e) => { e.preventDefault(); run(catatSettlementPlatform, fdOf({ platform_account_id: st.platform, gross: st.gross, fee: st.fee, discount: st.discount, other: st.other, note: st.note }), "Settlement net tercatat (saldo platform & pendapatan).", () => setSt({ platform: "", order_ref: "", gross: "", fee: "", discount: "", other: "", note: "" })); }}>
+          <form className="ku-form" onSubmit={(e) => { e.preventDefault(); run(catatSettlementPlatform, fdOf({ platform_account_id: st.platform, gross: st.gross, fee: st.fee, discount: st.discount, other: st.other, note: st.note }), "Settlement net tercatat (saldo platform & pendapatan).", () => setSt({ platform: "", gross: "", fee: "", discount: "", other: "", note: "" })); }}>
             <h3>Settlement manual / koreksi (net = pendapatan)</h3>
             <select value={st.platform} onChange={(e) => setSt({ ...st, platform: e.target.value })} required>
               <option value="">-- dompet platform --</option>

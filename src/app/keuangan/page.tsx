@@ -30,7 +30,20 @@ export default async function KeuanganPage() {
   const totalKas = cashBank.reduce((s, a) => s + Number(a.balance || 0), 0);
   const totalPlatform = platforms.reduce((s, a) => s + Number(a.balance || 0), 0);
   const totalTransit = transit.reduce((s, a) => s + Number(a.balance || 0), 0);
-  const totalUtang = liabilities.reduce((s, a) => s + Number(a.balance || 0), 0);
+  const totalUtangOwner = liabilities.reduce((s, a) => s + Number(a.balance || 0), 0);
+
+  // Query hutang supplier
+  const { data: supplierDebts } = await supabaseServer
+    .from("supplier_debts")
+    .select("remaining_amount, due_date, status")
+    .eq("store_id", storeId)
+    .neq("status", "paid");
+
+  const totalHutangSupplier = (supplierDebts || []).reduce((s, d) => s + Number(d.remaining_amount || 0), 0);
+  const supplierDebtCount = supplierDebts?.length || 0;
+  const overdueCount = (supplierDebts || []).filter((d) => d.due_date && new Date(d.due_date) < new Date()).length;
+
+  const totalKewajiban = totalUtangOwner + totalHutangSupplier;
 
   const { data: history } = await supabaseServer
     .from("cash_transactions")
@@ -52,7 +65,26 @@ export default async function KeuanganPage() {
         <div className="ku-stat green"><small>Kas & Bank</small><strong>{rp(totalKas)}</strong><span>{cashBank.length} dompet</span></div>
         <div className="ku-stat blue"><small>Saldo Platform (escrow)</small><strong>{rp(totalPlatform)}</strong><span>{platforms.length} dompet platform</span></div>
         <div className="ku-stat amber"><small>Dana Dalam Perjalanan</small><strong>{rp(totalTransit)}</strong><span>{transit.length} dompet transit</span></div>
-        <div className="ku-stat red"><small>Utang (owner / kredit)</small><strong>{rp(totalUtang)}</strong><span>{liabilities.length} dompet utang</span></div>
+        
+        {/* Kartu Total Kewajiban dengan expand inline */}
+        <details className="ku-stat red ku-expandable">
+          <summary>
+            <small>Total Kewajiban</small>
+            <strong>{rp(totalKewajiban)}</strong>
+            <span>{liabilities.length} dompet utang · {supplierDebtCount} tagihan supplier{overdueCount > 0 ? ` · ${overdueCount} lewat jatuh tempo` : ""}</span>
+            <span className="ku-chevron">▾</span>
+          </summary>
+          <div className="ku-detail">
+            <div className="ku-detail-row">
+              <span>Utang Owner / Kredit</span>
+              <strong>{rp(totalUtangOwner)}</strong>
+            </div>
+            <div className="ku-detail-row">
+              <span>Hutang Supplier</span>
+              <strong>{rp(totalHutangSupplier)}</strong>
+            </div>
+          </div>
+        </details>
       </div>
 
       <FormKeuangan actionOpex={catatPengeluaran} actionIncome={catatPemasukanLain} actionTransfer={transferAntarDompet} cashAccounts={all} />
@@ -110,6 +142,16 @@ const CSS = `
   .ku-stat.blue strong{color:#1565c0}
   .ku-stat.amber strong{color:#b45309}
   .ku-stat.red strong{color:#c62828}
+  .ku-expandable{cursor:pointer;transition:box-shadow .2s}
+  .ku-expandable:hover{box-shadow:0 4px 12px rgba(198,40,40,.15)}
+  .ku-expandable summary{list-style:none;display:flex;flex-direction:column;gap:2px}
+  .ku-expandable summary::-webkit-details-marker{display:none}
+  .ku-chevron{position:absolute;right:16px;top:16px;font-size:1.2rem;color:#94a3b8;transition:transform .2s}
+  .ku-expandable[open] .ku-chevron{transform:rotate(180deg)}
+  .ku-detail{margin-top:12px;padding-top:12px;border-top:1px solid #ffebee;display:flex;flex-direction:column;gap:8px}
+  .ku-detail-row{display:flex;justify-content:space-between;align-items:center;font-size:.82rem}
+  .ku-detail-row span{color:#6b6478}
+  .ku-detail-row strong{color:#c62828;font-size:.95rem}
   .ku-card{background:#fff;border:1px solid #e2dcec;border-top:3px solid #6a1b9a;border-radius:12px;overflow:hidden;margin-bottom:14px}
   .ku-h{margin:0;padding:12px 16px;font-size:1rem;color:#6a1b9a;background:linear-gradient(90deg,#f6f2fb,#fff);border-bottom:1px solid #e2dcec}
   .ku-scroll{overflow:auto;max-height:360px}

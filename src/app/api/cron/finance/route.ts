@@ -2,8 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { getValidTikTokToken } from '@/lib/tiktok';
-// [BARU] Helper penulisan ledger dompet platform (satu writer tunggal)
-import { ensurePlatformWallet, postSettlementLedger, postWithdrawalLedger } from '@/lib/finance-posting';
+import { ensurePlatformWallet, ensureTransitWallet, postSettlementLedger, postWithdrawalPending, postWithdrawalCompleted, postWithdrawalFull } from '@/lib/finance-posting';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,7 +59,6 @@ export async function GET(request: Request) {
   const { data: tokens } = await supabase.from('tiktok_tokens').select('*').not('store_id', 'is', null).not('shop_cipher', 'is', null);
   if (!tokens || tokens.length === 0) return NextResponse.json({ message: 'No active tokens found' });
 
-  // Rentang dinamis: sejak sync sukses terakhir (buffer 24 jam), fallback 30 hari
   const now = Math.floor(Date.now() / 1000);
   const { data: lastLog } = await supabase.from('finance_sync_logs').select('created_at').in('status', ['success', 'partial']).order('created_at', { ascending: false }).limit(1);
   let since = now - 30 * 24 * 3600;
@@ -69,7 +67,6 @@ export async function GET(request: Request) {
     since = Math.max(t, now - 90 * 24 * 3600);
   }
 
-  // Pre-fetch Orders ke Map (hindari N+1)
   const { data: allOrders } = await supabase.from('orders').select('id, external_order_id').gte('created_at', new Date(since * 1000).toISOString());
   const orderMap = new Map(allOrders?.map(o => [o.external_order_id, o.id]) || []);
 
@@ -97,7 +94,7 @@ export async function GET(request: Request) {
       const base = { app_key: appKey, shop_cipher: tokenData.shop_cipher };
 
       // ============================================================
-      // BAGIAN 1: SETTLED (Statements + Transactions)
+      // BAGIAN 1: SETTLED
       // ============================================================
       const statements = await fetchAllPages(
         '/finance/202309/statements',
@@ -126,7 +123,6 @@ export async function GET(request: Request) {
           for (const [extOrderId, sums] of orderTxMap.entries()) {
             const internalOrderId = orderMap.get(extOrderId) || null;
 
-            // [BARU] .select() supaya kita tahu apakah baris ini baru / belum masuk ledger
             const { data: upRow, error: upsertError } = await supabase.from('settlements').upsert({
               external_settlement_id: `${stmt.statement_id}-${extOrderId}`,
               order_id: internalOrderId,
@@ -143,24 +139,12 @@ export async function GET(request: Request) {
             if (upsertError) { hasShopError = true; console.error(`Upsert ${extOrderId}:`, upsertError.message); }
             else {
               settledOrderIds.add(extOrderId);
-              // FIX: Hapus baris estimasi UNSETTLED milik order ini (sudah naik kelas jadi SETTLED)
               await supabase.from('settlements').delete().eq('external_settlement_id', `unsettled-${extOrderId}`);
-
-              // [BARU] Tulis ledger sekali saja: saldo platform + pendapatan net
               if (upRow && !upRow.ledger_posted) {
                 try {
                   const wallet = await ensurePlatformWallet(supabase, token.store_id, 'tiktok', token.shop_id);
-                  await postSettlementLedger(supabase, {
-                    storeId: token.store_id,
-                    settlementId: upRow.id,
-                    walletId: wallet.id,
-                    net: Number(upRow.net_amount),
-                    description: `Settlement TikTok ${extOrderId} (net)`,
-                  });
-                } catch (ledErr: any) {
-                  hasShopError = true;
-                  console.error(`Ledger settlement ${extOrderId}:`, ledErr.message);
-                }
+                  await postSettlementLedger(supabase, { storeId: token.store_id, settlementId: upRow.id, walletId: wallet.id, net: Number(upRow.net_amount), description: `Settlement TikTok ${extOrderId} (net)` });
+                } catch (ledErr: any) { hasShopError = true; console.error(`Ledger settlement ${extOrderId}:`, ledErr.message); }
               }
             }
             processed++;
@@ -169,42 +153,23 @@ export async function GET(request: Request) {
       }
 
       // ============================================================
-      // BAGIAN 2: UNSETTLED (Get Unsettled Transactions)
+      // BAGIAN 2: UNSETTLED
       // ============================================================
       try {
         const unsettledTxs = await fetchAllPages(
           '/finance/202507/orders/unsettled',
-          {
-            ...base,
-            sort_field: 'order_create_time',
-            sort_order: 'DESC',
-            search_time_ge: since.toString(),
-            search_time_lt: now.toString(),
-          },
+          { ...base, sort_field: 'order_create_time', sort_order: 'DESC', search_time_ge: since.toString(), search_time_lt: now.toString() },
           tokenData.access_token, appSecret, 'transactions', '100'
         );
 
         for (const tx of unsettledTxs) {
           if (!tx.order_id) continue;
-
           const internalOrderId = orderMap.get(tx.order_id) || null;
           if (internalOrderId) {
-            const { data: alreadySettled } = await supabase
-              .from('settlements')
-              .select('id')
-              .eq('order_id', internalOrderId)
-              .eq('status', 'SETTLED')
-              .limit(1);
+            const { data: alreadySettled } = await supabase.from('settlements').select('id').eq('order_id', internalOrderId).eq('status', 'SETTLED').limit(1);
             if (alreadySettled && alreadySettled.length > 0) continue;
           }
-
-          const estimatedNet = parseFloat(
-            tx.estimated_settlement_amount ??
-            tx.estimated_net_amount ??
-            tx.settlement_amount ??
-            '0'
-          );
-
+          const estimatedNet = parseFloat(tx.estimated_settlement_amount ?? tx.estimated_net_amount ?? tx.settlement_amount ?? '0');
           const { error: upsertError } = await supabase.from('settlements').upsert({
             external_settlement_id: `unsettled-${tx.order_id}`,
             order_id: internalOrderId,
@@ -217,7 +182,6 @@ export async function GET(request: Request) {
             status: 'UNSETTLED',
             settled_at: null,
           }, { onConflict: 'external_settlement_id' });
-
           if (upsertError) { hasShopError = true; console.error(`Upsert unsettled ${tx.order_id}:`, upsertError.message); }
           else { unsettledOrderIds.add(tx.order_id); processed++; }
         }
@@ -228,24 +192,17 @@ export async function GET(request: Request) {
       }
 
       // ============================================================
-      // BAGIAN 3: WITHDRAWALS (Get Payments)
+      // BAGIAN 3: WITHDRAWALS (dua tahap: pending -> completed)
       // ============================================================
       try {
         const payments = await fetchAllPages(
           '/finance/202605/payments',
-          {
-            ...base,
-            sort_field: 'create_time',
-            sort_order: 'DESC',
-            create_time_ge: since.toString(),
-            create_time_lt: now.toString(),
-          },
+          { ...base, sort_field: 'create_time', sort_order: 'DESC', create_time_ge: since.toString(), create_time_lt: now.toString() },
           tokenData.access_token, appSecret, 'payments', '50'
         );
 
         for (const p of payments) {
-          if (!samplePayment) samplePayment = p; // sampel untuk kunci nama field nanti
-
+          if (!samplePayment) samplePayment = p;
           const extId = p.payment_id ?? p.id;
           if (!extId) continue;
 
@@ -253,15 +210,11 @@ export async function GET(request: Request) {
           let status: string | null = null;
           if (rawStatus === 'SUCCESS' || rawStatus === 'COMPLETED' || rawStatus === 'SETTLED') status = 'COMPLETED';
           else if (rawStatus === 'PROCESSING' || rawStatus === 'PENDING' || rawStatus === 'IN_PROCESS') status = 'PENDING';
-          if (!status) {
-            console.error(`Payment ${extId} status tidak dikenal: ${p.status}`);
-            continue;
-          }
+          if (!status) { console.error(`Payment ${extId} status tidak dikenal: ${p.status}`); continue; }
 
           const amount = parseFloat(p.amount ?? p.payment_amount ?? p.withdraw_amount ?? '0');
           const createdAt = p.create_time ? new Date(Number(p.create_time) * 1000).toISOString() : new Date().toISOString();
 
-          // [BARU] .select() supaya kita tahu status akhir & apakah sudah masuk ledger
           const { data: wdRow, error: wdError } = await supabase.from('withdrawals').upsert({
             external_withdrawal_id: String(extId),
             store_id: token.store_id,
@@ -269,32 +222,26 @@ export async function GET(request: Request) {
             amount,
             status,
             created_at: createdAt,
-          }, { onConflict: 'external_withdrawal_id' }).select('id, ledger_posted, status, amount').maybeSingle();
+          }, { onConflict: 'external_withdrawal_id' }).select('id, ledger_stage, status, amount').maybeSingle();
 
           if (wdError) { hasShopError = true; console.error(`Upsert payment ${extId}:`, wdError.message); }
           else {
             grandWithdrawals++; processed++;
-
-            // [BARU] Saat COMPLETED (termasuk transisi PENDING→COMPLETED), pindahkan saldo platform → dompet tujuan
-            if (wdRow && wdRow.status === 'COMPLETED' && !wdRow.ledger_posted) {
+            if (wdRow && wdRow.ledger_stage !== 'completed') {
               try {
                 const wallet = await ensurePlatformWallet(supabase, token.store_id, 'tiktok', token.shop_id);
-                if (wallet.withdraw_target_id) {
-                  await postWithdrawalLedger(supabase, {
-                    storeId: token.store_id,
-                    withdrawalId: wdRow.id,
-                    walletId: wallet.id,
-                    targetId: wallet.withdraw_target_id,
-                    amount: Number(wdRow.amount),
-                    description: `Withdraw TikTok ••••${String(token.shop_id).slice(-4)} ke dompet tujuan`,
-                  });
-                } else {
-                  console.error(`Withdrawal ${extId} menunggu pasangan dompet tujuan di /keuangan.`);
+                const transit = await ensureTransitWallet(supabase, token.store_id, 'tiktok', token.shop_id);
+                const suffix = `••••${String(token.shop_id).slice(-4)}`;
+                if (wdRow.status === 'PENDING' && wdRow.ledger_stage === 'none') {
+                  await postWithdrawalPending(supabase, { storeId: token.store_id, withdrawalId: wdRow.id, walletId: wallet.id, transitId: transit.id, amount: Number(wdRow.amount), description: `Withdraw TikTok ${suffix} diajukan (dana dalam perjalanan)` });
+                } else if (wdRow.status === 'COMPLETED' && wdRow.ledger_stage === 'none') {
+                  if (wallet.withdraw_target_id) await postWithdrawalFull(supabase, { storeId: token.store_id, withdrawalId: wdRow.id, walletId: wallet.id, transitId: transit.id, targetId: wallet.withdraw_target_id, amount: Number(wdRow.amount), description: `Withdraw TikTok ${suffix} selesai masuk bank` });
+                  else console.error(`Withdrawal ${extId} menunggu pasangan dompet tujuan di /keuangan.`);
+                } else if (wdRow.status === 'COMPLETED' && wdRow.ledger_stage === 'pending') {
+                  if (wallet.withdraw_target_id) await postWithdrawalCompleted(supabase, { storeId: token.store_id, withdrawalId: wdRow.id, transitId: transit.id, targetId: wallet.withdraw_target_id, amount: Number(wdRow.amount), description: `Withdraw TikTok ${suffix} selesai masuk bank` });
+                  else console.error(`Withdrawal ${extId} menunggu pasangan dompet tujuan di /keuangan.`);
                 }
-              } catch (ledErr: any) {
-                hasShopError = true;
-                console.error(`Ledger withdrawal ${extId}:`, ledErr.message);
-              }
+              } catch (ledErr: any) { hasShopError = true; console.error(`Ledger withdrawal ${extId}:`, ledErr.message); }
             }
           }
         }

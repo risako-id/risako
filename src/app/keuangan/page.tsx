@@ -1,14 +1,13 @@
 import { supabaseServer } from "@/lib/supabase-server";
-import { catatOwnerLoan, catatPengeluaran, bayarOwnerLoan } from "./actions";
+import { catatPengeluaran, catatPemasukanLain, transferAntarDompet, bayarOwnerLoan } from "./actions";
 import FormKeuangan from "@/components/keuangan/FormKeuangan";
 import FormBayarOwnerLoan from "@/components/keuangan/FormBayarOwnerLoan";
-import PlatformPanel from "@/components/keuangan/PlatformPanel";
 import { getCurrentRole, getActiveStoreId } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-const INTERNAL = new Set(["transfer", "withdraw", "owner_loan", "owner_loan_repayment"]);
+const INTERNAL = new Set(["transfer", "withdraw", "owner_loan", "owner_loan_repayment", "setoran_modal"]);
 function rp(n: number) { return "Rp " + Math.round(n).toLocaleString("id-ID"); }
 
 export default async function KeuanganPage() {
@@ -17,10 +16,7 @@ export default async function KeuanganPage() {
   const storeId = await getActiveStoreId();
 
   const { data: accounts } = await supabaseServer
-    .from("cash_accounts")
-    .select("*")
-    .eq("store_id", storeId)
-    .order("name");
+    .from("cash_accounts").select("*").eq("store_id", storeId).order("name");
 
   const all = accounts || [];
   const cashBank = all.filter((a) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit");
@@ -45,36 +41,18 @@ export default async function KeuanganPage() {
       <style>{CSS}</style>
       <h1 className="ku-title">Arus Kas & Posisi Dompet</h1>
       <p className="ku-sub">
-        Halaman ini mengurus <strong>gerak uang & saldo</strong> — transfer antar dompet, pasangan
-        withdraw, pinjaman owner, dan pengeluaran. Settlement & withdraw marketplace dikelola di
-        <strong> Pesanan Online</strong>; pendapatan & beban untuk laba ada di <strong>Laporan Laba</strong>.
+        Halaman ini mengurus <strong>gerak uang & saldo</strong>: pengeluaran, pemasukan lain, transfer,
+        dan pelunasan utang. Uang marketplace dikelola di <strong>Pesanan Online</strong>; laba ada di <strong>Laporan Laba</strong>.
       </p>
 
       <div className="ku-stats">
-        <div className="ku-stat green">
-          <small>Kas & Bank</small>
-          <strong>{rp(totalKas)}</strong>
-          <span>{cashBank.length} dompet</span>
-        </div>
-        <div className="ku-stat blue">
-          <small>Saldo Platform (escrow)</small>
-          <strong>{rp(totalPlatform)}</strong>
-          <span>{platforms.length} dompet platform</span>
-        </div>
-        <div className="ku-stat amber">
-          <small>Dana Dalam Perjalanan</small>
-          <strong>{rp(totalTransit)}</strong>
-          <span>{transit.length} dompet transit</span>
-        </div>
-        <div className="ku-stat red">
-          <small>Utang (owner / kredit)</small>
-          <strong>{rp(totalUtang)}</strong>
-          <span>{liabilities.length} dompet utang</span>
-        </div>
+        <div className="ku-stat green"><small>Kas & Bank</small><strong>{rp(totalKas)}</strong><span>{cashBank.length} dompet</span></div>
+        <div className="ku-stat blue"><small>Saldo Platform (escrow)</small><strong>{rp(totalPlatform)}</strong><span>{platforms.length} dompet platform</span></div>
+        <div className="ku-stat amber"><small>Dana Dalam Perjalanan</small><strong>{rp(totalTransit)}</strong><span>{transit.length} dompet transit</span></div>
+        <div className="ku-stat red"><small>Utang (owner / kredit)</small><strong>{rp(totalUtang)}</strong><span>{liabilities.length} dompet utang</span></div>
       </div>
 
-      <PlatformPanel platforms={platforms} cashBank={cashBank} />
-      <FormKeuangan actionOpex={catatPengeluaran} actionLoan={catatOwnerLoan} cashAccounts={all} />
+      <FormKeuangan actionOpex={catatPengeluaran} actionIncome={catatPemasukanLain} actionTransfer={transferAntarDompet} cashAccounts={all} />
       <FormBayarOwnerLoan action={bayarOwnerLoan} cashAccounts={all} />
 
       <div className="ku-card">
@@ -83,12 +61,8 @@ export default async function KeuanganPage() {
           <table className="ku-table">
             <thead>
               <tr>
-                <th>Tanggal</th>
-                <th>Keterangan</th>
-                <th>Dompet</th>
-                <th>Jenis</th>
-                <th style={{ textAlign: "right" }}>Masuk</th>
-                <th style={{ textAlign: "right" }}>Keluar</th>
+                <th>Tanggal</th><th>Keterangan</th><th>Dompet</th><th>Jenis</th>
+                <th style={{ textAlign: "right" }}>Masuk</th><th style={{ textAlign: "right" }}>Keluar</th>
               </tr>
             </thead>
             <tbody>
@@ -101,15 +75,11 @@ export default async function KeuanganPage() {
                     <td>{(h.cash_accounts as any)?.name || "-"}</td>
                     <td>
                       <span className={`ku-chip ${isInternal ? "int" : h.type}`}>
-                        {isInternal ? "internal" : h.type === "in" ? "masuk" : "keluar"}
+                        {isInternal ? "internal/non-laba" : h.type === "in" ? "masuk" : "keluar"}
                       </span>
                     </td>
-                    <td className="ku-in" style={{ textAlign: "right" }}>
-                      {h.type === "in" ? rp(Number(h.amount)) : "-"}
-                    </td>
-                    <td className="ku-out" style={{ textAlign: "right" }}>
-                      {h.type === "out" ? rp(Number(h.amount)) : "-"}
-                    </td>
+                    <td className="ku-in" style={{ textAlign: "right" }}>{h.type === "in" ? rp(Number(h.amount)) : "-"}</td>
+                    <td className="ku-out" style={{ textAlign: "right" }}>{h.type === "out" ? rp(Number(h.amount)) : "-"}</td>
                   </tr>
                 );
               })}

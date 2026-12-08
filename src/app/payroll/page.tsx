@@ -1,6 +1,6 @@
 import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
 import { redirect } from "next/navigation";
-import { computePayroll } from "@/lib/payroll";
+import { computePayroll } from "./actions";
 import PayrollPanel from "@/components/payroll/PayrollPanel";
 
 export const dynamic = "force-dynamic";

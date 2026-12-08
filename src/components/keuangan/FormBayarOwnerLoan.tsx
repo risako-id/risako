@@ -7,11 +7,14 @@ export default function FormBayarOwnerLoan({ action, cashAccounts }: {
   cashAccounts: any[];
 }) {
   const router = useRouter();
-  const cashBank = cashAccounts.filter((a) => a.type !== "liability" && a.kind !== "platform");
-  const liabilities = cashAccounts.filter((a) => a.type === "liability");
+  const cashBank = cashAccounts.filter((a) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit");
+  const outstanding = cashAccounts.filter((a) => a.type === "liability" && Number(a.balance || 0) > 0);
+
   const [f, setF] = useState({ amount: "", source: "", target: "", note: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  if (outstanding.length === 0) return null;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
@@ -36,7 +39,7 @@ export default function FormBayarOwnerLoan({ action, cashAccounts }: {
           </select>
           <select value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} required>
             <option value="">-- Ke dompet utang --</option>
-            {liabilities.map((a) => <option key={a.id} value={a.id}>{a.name} (sisa {Number(a.balance).toLocaleString("id-ID")})</option>)}
+            {outstanding.map((a) => <option key={a.id} value={a.id}>{a.name} (sisa {Number(a.balance).toLocaleString("id-ID")})</option>)}
           </select>
           <input placeholder="Keterangan" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
           <button className="ku-btn primary" disabled={busy}>Bayar Utang</button>

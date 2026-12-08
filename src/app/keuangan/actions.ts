@@ -10,7 +10,6 @@ async function getAccount(accountId: string, storeId: string) {
   return data as any;
 }
 const isCashBank = (a: any) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit";
-const isPlatform = (a: any) => a.type !== "liability" && a.kind === "platform";
 const isLiability = (a: any) => a.type === "liability";
 
 function refresh() {
@@ -27,7 +26,7 @@ export async function setWithdrawTarget(fd: FormData) {
   const storeId = await getActiveStoreId();
   const plat = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
   const target = await getAccount(String(fd.get("target_account_id") || ""), storeId);
-  if (!isPlatform(plat)) throw new Error("Sumber harus dompet saldo platform.");
+  if (plat.kind !== "platform") throw new Error("Sumber harus dompet saldo platform.");
   if (!isCashBank(target)) throw new Error("Tujuan withdraw harus kas/bank.");
   await supabaseServer.from("cash_accounts").update({ withdraw_target_id: target.id }).eq("id", plat.id);
   refresh();
@@ -36,6 +35,37 @@ export async function setWithdrawTarget(fd: FormData) {
 export async function prosesLedgerTertunda() {
   const storeId = await getActiveStoreId();
   await processPendingLedger(supabaseServer, storeId);
+  refresh();
+}
+
+// Pengeluaran: sumber bisa kas/bank (saldo turun) atau kredit/utang (utang naik), seperti pembelian
+export async function catatPengeluaran(fd: FormData) {
+  const storeId = await getActiveStoreId();
+  const amount = Number(fd.get("amount") || 0);
+  const category = String(fd.get("category") || "opex").trim();
+  const note = String(fd.get("note") || "").trim();
+  const acc = await getAccount(String(fd.get("cash_account_id") || ""), storeId);
+  if (amount <= 0) throw new Error("Jumlah pengeluaran harus lebih dari 0.");
+  if (!isCashBank(acc) && !isLiability(acc)) throw new Error("Sumber harus kas/bank atau dompet utang.");
+  if (isCashBank(acc) && amount > Number(acc.balance || 0)) throw new Error("Saldo dompet tidak cukup.");
+  await supabaseServer.from("cash_transactions").insert({
+    store_id: storeId, cash_account_id: acc.id, type: "out", category, amount, description: note || "Pengeluaran Operasional",
+  });
+  refresh();
+}
+
+// Pemasukan lain: tujuan dompet bebas (kas/bank); kategori ber-flag pendapatan vs non-pendapatan
+export async function catatPemasukanLain(fd: FormData) {
+  const storeId = await getActiveStoreId();
+  const amount = Number(fd.get("amount") || 0);
+  const category = String(fd.get("category") || "lain_lain").trim();
+  const note = String(fd.get("note") || "").trim();
+  const acc = await getAccount(String(fd.get("cash_account_id") || ""), storeId);
+  if (amount <= 0) throw new Error("Jumlah pemasukan harus lebih dari 0.");
+  if (!isCashBank(acc)) throw new Error("Tujuan pemasukan harus dompet kas/bank.");
+  await supabaseServer.from("cash_transactions").insert({
+    store_id: storeId, cash_account_id: acc.id, type: "in", category, amount, description: note || "Pemasukan lain",
+  });
   refresh();
 }
 
@@ -55,37 +85,6 @@ export async function transferAntarDompet(fd: FormData) {
     { store_id: storeId, cash_account_id: sourceId, type: "out", category: "transfer", amount, description: note || `Transfer ke ${target.name}` },
     { store_id: storeId, cash_account_id: targetId, type: "in", category: "transfer", amount, description: note || `Transfer dari ${source.name}` },
   ]);
-  refresh();
-}
-
-export async function catatOwnerLoan(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const amount = Number(fd.get("amount") || 0);
-  const note = String(fd.get("note") || "").trim();
-  const cash = await getAccount(String(fd.get("cash_account_id") || ""), storeId);
-  const debt = await getAccount(String(fd.get("liability_account_id") || ""), storeId);
-  if (amount <= 0) throw new Error("Jumlah pinjaman harus lebih dari 0.");
-  if (!isCashBank(cash)) throw new Error("Tujuan pinjaman harus kas/bank.");
-  if (!isLiability(debt)) throw new Error("Pilih dompet utang (owner loan/kredit).");
-  await supabaseServer.from("cash_transactions").insert([
-    { store_id: storeId, cash_account_id: cash.id, type: "in", category: "owner_loan", amount, description: `Setoran Pinjaman: ${note || "Owner Loan"}` },
-    { store_id: storeId, cash_account_id: debt.id, type: "out", category: "owner_loan", amount, description: `Utang bertambah: ${note || "Owner Loan"}` },
-  ]);
-  refresh();
-}
-
-export async function catatPengeluaran(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const amount = Number(fd.get("amount") || 0);
-  const category = String(fd.get("category") || "opex").trim();
-  const note = String(fd.get("note") || "").trim();
-  const acc = await getAccount(String(fd.get("cash_account_id") || ""), storeId);
-  if (amount <= 0) throw new Error("Jumlah pengeluaran harus lebih dari 0.");
-  if (!isCashBank(acc)) throw new Error("Pengeluaran operasional dari kas/bank.");
-  if (amount > Number(acc.balance || 0)) throw new Error("Saldo dompet tidak cukup.");
-  await supabaseServer.from("cash_transactions").insert({
-    store_id: storeId, cash_account_id: acc.id, type: "out", category, amount, description: note || "Pengeluaran Operasional",
-  });
   refresh();
 }
 

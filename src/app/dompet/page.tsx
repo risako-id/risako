@@ -19,8 +19,18 @@ export default async function DompetPage() {
     .order("type", { ascending: true })
     .order("created_at", { ascending: true });
 
-  const totalAset = accounts?.filter(a => a.type !== 'liability').reduce((acc, curr) => acc + Number(curr.balance), 0) || 0;
-  const totalUtang = accounts?.filter(a => a.type === 'liability').reduce((acc, curr) => acc + Number(curr.balance), 0) || 0;
+  // Hanya dompet kas/bank & utang yang ditampilkan. Saldo platform & dana dalam perjalanan
+  // adalah informasi posisi (dikelola otomatis oleh sync & wizard), bukan dompet transaksi.
+  const visible = (accounts || []).filter(
+    (a) => a.kind !== "platform" && a.kind !== "transit"
+  );
+
+  const totalAset = visible
+    .filter((a) => a.type !== "liability")
+    .reduce((acc, curr) => acc + Number(curr.balance), 0);
+  const totalUtang = visible
+    .filter((a) => a.type === "liability")
+    .reduce((acc, curr) => acc + Number(curr.balance), 0);
 
   return (
     <div className="dompet-wrap">
@@ -42,13 +52,13 @@ export default async function DompetPage() {
 
       <h1 className="page-title">Dompet & Akun Kredit</h1>
       <div className="stat-row">
-        <div className="card stat-card" style={{ borderLeft: '4px solid #2e7d32' }}>
-          <p style={{ margin: 0, color: '#666' }}>Total Uang Fisik (Aset)</p>
-          <h2 style={{ margin: '5px 0 0 0', color: '#2e7d32' }}>Rp {totalAset.toLocaleString('id-ID')}</h2>
+        <div className="card stat-card" style={{ borderLeft: "4px solid #2e7d32" }}>
+          <p style={{ margin: 0, color: "#666" }}>Total Uang Fisik (Aset)</p>
+          <h2 style={{ margin: "5px 0 0 0", color: "#2e7d32" }}>Rp {totalAset.toLocaleString("id-ID")}</h2>
         </div>
-        <div className="card stat-card" style={{ borderLeft: '4px solid #c62828' }}>
-          <p style={{ margin: 0, color: '#666' }}>Total Utang (Liabilitas)</p>
-          <h2 style={{ margin: '5px 0 0 0', color: '#c62828' }}>Rp {totalUtang.toLocaleString('id-ID')}</h2>
+        <div className="card stat-card" style={{ borderLeft: "4px solid #c62828" }}>
+          <p style={{ margin: 0, color: "#666" }}>Total Utang (Liabilitas)</p>
+          <h2 style={{ margin: "5px 0 0 0", color: "#c62828" }}>Rp {totalUtang.toLocaleString("id-ID")}</h2>
         </div>
       </div>
 
@@ -67,27 +77,53 @@ export default async function DompetPage() {
             </tr>
           </thead>
           <tbody>
-            {accounts?.map((a) => (
+            {visible.map((a) => (
               <tr key={a.id} style={{ opacity: a.is_active ? 1 : 0.55 }}>
                 <td><strong>{a.name}</strong></td>
-                <td style={{ textTransform: 'capitalize' }}>{a.type === 'liability' ? 'Utang / Kredit' : 'Aset / Uang'}</td>
-                <td style={{ color: a.type === 'liability' ? '#c62828' : '#2e7d32', fontWeight: 'bold' }}>
-                  Rp {Number(a.balance).toLocaleString('id-ID')}
+                <td style={{ textTransform: "capitalize" }}>
+                  {a.type === "liability" ? "Utang / Kredit" : "Aset / Uang"}
+                </td>
+                <td
+                  style={{
+                    color: a.type === "liability" ? "#c62828" : "#2e7d32",
+                    fontWeight: "bold",
+                  }}
+                >
+                  Rp {Number(a.balance).toLocaleString("id-ID")}
                 </td>
                 <td>
-                  <span style={{
-                    padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold',
-                    background: a.is_active ? '#d4edda' : '#e2e3e5',
-                    color: a.is_active ? '#155724' : '#383d41',
-                  }}>
-                    {a.is_active ? 'AKTIF' : 'NONAKTIF'}
+                  <span
+                    style={{
+                      padding: "2px 8px",
+                      borderRadius: "4px",
+                      fontSize: "0.7rem",
+                      fontWeight: "bold",
+                      background: a.is_active ? "#d4edda" : "#e2e3e5",
+                      color: a.is_active ? "#155724" : "#383d41",
+                    }}
+                  >
+                    {a.is_active ? "AKTIF" : "NONAKTIF"}
                   </span>
                 </td>
                 <td>
-                  <DompetActions account={{ id: a.id, name: a.name, type: a.type, is_active: a.is_active }} />
+                  <DompetActions
+                    account={{
+                      id: a.id,
+                      name: a.name,
+                      type: a.type,
+                      is_active: a.is_active,
+                    }}
+                  />
                 </td>
               </tr>
             ))}
+            {visible.length === 0 && (
+              <tr>
+                <td colSpan={5} style={{ textAlign: "center", color: "#888", padding: "20px" }}>
+                  Belum ada dompet. Tambahkan di atas.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

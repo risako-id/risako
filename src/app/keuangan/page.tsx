@@ -17,23 +17,21 @@ export default async function KeuanganPage() {
   const storeId = await getActiveStoreId();
 
   const { data: accounts } = await supabaseServer
-    .from("cash_accounts").select("*").eq("store_id", storeId).order("name");
+    .from("cash_accounts")
+    .select("*")
+    .eq("store_id", storeId)
+    .order("name");
 
   const all = accounts || [];
-  const cashBank = all.filter((a) => a.type !== "liability" && a.kind !== "platform");
+  const cashBank = all.filter((a) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit");
   const platforms = all.filter((a) => a.kind === "platform");
+  const transit = all.filter((a) => a.kind === "transit");
   const liabilities = all.filter((a) => a.type === "liability");
 
   const totalKas = cashBank.reduce((s, a) => s + Number(a.balance || 0), 0);
   const totalPlatform = platforms.reduce((s, a) => s + Number(a.balance || 0), 0);
+  const totalTransit = transit.reduce((s, a) => s + Number(a.balance || 0), 0);
   const totalUtang = liabilities.reduce((s, a) => s + Number(a.balance || 0), 0);
-
-  const { data: settlements } = await supabaseServer
-    .from("settlements")
-    .select("id, gross_amount, platform_fee, discount_amount, other_amount, net_amount, settled_at, shop_id, ledger_posted, platforms(name)")
-    .eq("store_id", storeId).eq("status", "SETTLED")
-    .order("settled_at", { ascending: false, nullsFirst: false })
-    .limit(10);
 
   const { data: history } = await supabaseServer
     .from("cash_transactions")
@@ -47,9 +45,9 @@ export default async function KeuanganPage() {
       <style>{CSS}</style>
       <h1 className="ku-title">Arus Kas & Posisi Dompet</h1>
       <p className="ku-sub">
-        Halaman ini mengurus <strong>gerak uang & saldo</strong> — termasuk transfer antar dompet,
-        withdraw dari marketplace, dan pinjaman owner. Pendapatan & beban untuk laporan laba ada di
-        menu <strong>Laporan Laba</strong>; keduanya tidak tumpang tindih.
+        Halaman ini mengurus <strong>gerak uang & saldo</strong> — transfer antar dompet, pasangan
+        withdraw, pinjaman owner, dan pengeluaran. Settlement & withdraw marketplace dikelola di
+        <strong> Pesanan Online</strong>; pendapatan & beban untuk laba ada di <strong>Laporan Laba</strong>.
       </p>
 
       <div className="ku-stats">
@@ -63,6 +61,11 @@ export default async function KeuanganPage() {
           <strong>{rp(totalPlatform)}</strong>
           <span>{platforms.length} dompet platform</span>
         </div>
+        <div className="ku-stat amber">
+          <small>Dana Dalam Perjalanan</small>
+          <strong>{rp(totalTransit)}</strong>
+          <span>{transit.length} dompet transit</span>
+        </div>
         <div className="ku-stat red">
           <small>Utang (owner / kredit)</small>
           <strong>{rp(totalUtang)}</strong>
@@ -70,7 +73,7 @@ export default async function KeuanganPage() {
         </div>
       </div>
 
-      <PlatformPanel platforms={platforms} cashBank={cashBank} settlements={settlements || []} />
+      <PlatformPanel platforms={platforms} cashBank={cashBank} />
       <FormKeuangan actionOpex={catatPengeluaran} actionLoan={catatOwnerLoan} cashAccounts={all} />
       <FormBayarOwnerLoan action={bayarOwnerLoan} cashAccounts={all} />
 
@@ -125,13 +128,14 @@ const CSS = `
   .ku-wrap{width:100%;max-width:1000px;margin:0 auto;padding:0 12px 60px;color:#241f31;font-family:system-ui,-apple-system,sans-serif}
   .ku-title{margin:0 0 4px;font-size:1.4rem}
   .ku-sub{margin:0 0 16px;color:#6b6478;font-size:.86rem}
-  .ku-stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:14px}
+  .ku-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
   .ku-stat{background:#fff;border:1px solid #e2dcec;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
   .ku-stat small{font-size:.68rem;letter-spacing:.6px;text-transform:uppercase;color:#7a7488;font-weight:700}
-  .ku-stat strong{font-size:1.3rem}
+  .ku-stat strong{font-size:1.25rem}
   .ku-stat span{font-size:.74rem;color:#6b6478}
   .ku-stat.green strong{color:#2e7d32}
   .ku-stat.blue strong{color:#1565c0}
+  .ku-stat.amber strong{color:#b45309}
   .ku-stat.red strong{color:#c62828}
   .ku-card{background:#fff;border:1px solid #e2dcec;border-top:3px solid #6a1b9a;border-radius:12px;overflow:hidden;margin-bottom:14px}
   .ku-h{margin:0;padding:12px 16px;font-size:1rem;color:#6a1b9a;background:linear-gradient(90deg,#f6f2fb,#fff);border-bottom:1px solid #e2dcec}
@@ -150,5 +154,6 @@ const CSS = `
   .ku-chip.out{background:#ffebee;color:#c62828}
   .ku-chip.int{background:#e3f2fd;color:#1565c0}
   .ku-empty{color:#94a3b8;text-align:center;padding:16px !important}
-  @media(max-width:760px){.ku-stats{grid-template-columns:1fr}}
+  @media(max-width:900px){.ku-stats{grid-template-columns:1fr 1fr}}
+  @media(max-width:560px){.ku-stats{grid-template-columns:1fr}}
 `;

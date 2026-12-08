@@ -17,10 +17,7 @@ export default async function KeuanganPage() {
   const storeId = await getActiveStoreId();
 
   const { data: accounts } = await supabaseServer
-    .from("cash_accounts")
-    .select("*")
-    .eq("store_id", storeId)
-    .order("name");
+    .from("cash_accounts").select("*").eq("store_id", storeId).order("name");
 
   const all = accounts || [];
   const cashBank = all.filter((a) => a.type !== "liability" && a.kind !== "platform");
@@ -31,27 +28,13 @@ export default async function KeuanganPage() {
   const totalPlatform = platforms.reduce((s, a) => s + Number(a.balance || 0), 0);
   const totalUtang = liabilities.reduce((s, a) => s + Number(a.balance || 0), 0);
 
-  // Settlement (sumber tunggal: cron TikTok + settlement manual dari PlatformPanel)
   const { data: settlements } = await supabaseServer
     .from("settlements")
-    .select(`
-      id,
-      gross_amount,
-      platform_fee,
-      discount_amount,
-      other_amount,
-      net_amount,
-      settled_at,
-      shop_id,
-      ledger_posted,
-      platforms (name)
-    `)
-    .eq("store_id", storeId)
-    .eq("status", "SETTLED")
+    .select("id, gross_amount, platform_fee, discount_amount, other_amount, net_amount, settled_at, shop_id, ledger_posted, platforms(name)")
+    .eq("store_id", storeId).eq("status", "SETTLED")
     .order("settled_at", { ascending: false, nullsFirst: false })
     .limit(10);
 
-  // Riwayat transaksi terakhir (kategori internal ditandai chip biru)
   const { data: history } = await supabaseServer
     .from("cash_transactions")
     .select("*, cash_accounts(name, kind)")
@@ -128,9 +111,7 @@ export default async function KeuanganPage() {
                 );
               })}
               {(!history || history.length === 0) && (
-                <tr>
-                  <td colSpan={6} className="ku-empty">Belum ada transaksi.</td>
-                </tr>
+                <tr><td colSpan={6} className="ku-empty">Belum ada transaksi.</td></tr>
               )}
             </tbody>
           </table>

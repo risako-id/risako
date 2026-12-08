@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId } from "@/lib/auth/role";
-import { ensurePlatformWallet, processPendingLedger, PLATFORMS } from "@/lib/finance-posting";
+import { processPendingLedger } from "@/lib/finance-posting";
 
 async function getAccount(accountId: string, storeId: string) {
   const { data } = await supabaseServer.from("cash_accounts").select("*").eq("id", accountId).eq("store_id", storeId).maybeSingle();
@@ -16,29 +16,12 @@ function refresh() {
   revalidatePath("/keuangan"); revalidatePath("/dompet"); revalidatePath("/laporan"); revalidatePath("/pesanan");
 }
 
-export async function sinkronPlatformWallets() {
-  const storeId = await getActiveStoreId();
-  for (const p of PLATFORMS) await ensurePlatformWallet(supabaseServer, storeId, p.key, null);
-  refresh();
-}
-
-export async function setWithdrawTarget(fd: FormData) {
-  const storeId = await getActiveStoreId();
-  const plat = await getAccount(String(fd.get("platform_account_id") || ""), storeId);
-  const target = await getAccount(String(fd.get("target_account_id") || ""), storeId);
-  if (plat.kind !== "platform") throw new Error("Sumber harus dompet saldo platform.");
-  if (!isCashBank(target)) throw new Error("Tujuan withdraw harus kas/bank.");
-  await supabaseServer.from("cash_accounts").update({ withdraw_target_id: target.id }).eq("id", plat.id);
-  refresh();
-}
-
 export async function prosesLedgerTertunda() {
   const storeId = await getActiveStoreId();
   await processPendingLedger(supabaseServer, storeId);
   refresh();
 }
 
-// Pengeluaran: sumber bisa kas/bank (saldo turun) atau kredit/utang (utang naik), seperti pembelian
 export async function catatPengeluaran(fd: FormData) {
   const storeId = await getActiveStoreId();
   const amount = Number(fd.get("amount") || 0);
@@ -54,7 +37,6 @@ export async function catatPengeluaran(fd: FormData) {
   refresh();
 }
 
-// Pemasukan lain: tujuan dompet bebas (kas/bank); kategori ber-flag pendapatan vs non-pendapatan
 export async function catatPemasukanLain(fd: FormData) {
   const storeId = await getActiveStoreId();
   const amount = Number(fd.get("amount") || 0);

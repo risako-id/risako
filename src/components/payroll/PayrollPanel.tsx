@@ -229,3 +229,135 @@ export default function PayrollPanel({ end, rows, history, wallets }: { end: str
                       <td className="py-amt">{rp(it.share)}</td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="py-modal-total">Total: <strong>{rp(detail.amount)}</strong></div>
+            <div className="py-modal-btns">
+              <button className="py-btn ghost" onClick={() => setDetail(null)}>Tutup</button>
+              <button className="py-btn ghost" onClick={() => { setSlip(slipFromRow(detail)); setDetail(null); }}>🖨 Cetak Slip</button>
+              <button className="py-btn primary" onClick={() => { openPay(detail); setDetail(null); }}>💸 Bayar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {slip && (
+        <div className="py-backdrop" onClick={() => setSlip(null)}>
+          <div className="py-modal wide" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="slip">
+              <div className="slip-head">
+                <strong>RISAKO ERP</strong>
+                <span>SLIP GAJI BORONGAN</span>
+              </div>
+              <div className="slip-meta">
+                <div><small>Karyawan</small><strong>{slip.name}</strong></div>
+                <div><small>Divisi</small><strong>{slip.division}</strong></div>
+                <div><small>Periode</small><strong>{tgl(slip.period_start)} – {tgl(slip.period_end)}</strong></div>
+                {slip.paid && <div><small>Dibayar</small><strong>{jam(slip.paid.at)} · {slip.paid.wallet}</strong></div>}
+              </div>
+              <table className="slip-table">
+                <thead><tr><th>Tanggal</th><th>Output</th><th>Pool divisi</th><th>Org</th><th>Bagian</th></tr></thead>
+                <tbody>
+                  {slip.items.map((it, i) => (
+                    <tr key={i}><td>{tgl(it.date)}</td><td>{it.output}</td><td>{rp(it.pool)}</td><td>{it.headcount}</td><td>{rp(it.share)}</td></tr>
+                  ))}
+                </tbody>
+                <tfoot><tr><td colSpan={4}>TOTAL DITERIMA</td><td>{rp(slip.total)}</td></tr></tfoot>
+              </table>
+              <div className="slip-foot">
+                <span>Penerima,<br /><br /><br />{slip.name}</span>
+                <span>Owner,<br /><br /><br />____________</span>
+              </div>
+            </div>
+            <div className="py-modal-btns no-print">
+              <button className="py-btn ghost" onClick={() => setSlip(null)}>Tutup</button>
+              <button className="py-btn primary" onClick={() => window.print()}>🖨 Cetak Slip</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className="py-toast">{toast}</div>}
+    </div>
+  );
+}
+
+const CSS = `
+  .py-wrap{display:flex;flex-direction:column;gap:14px;color:#241f31;font-family:system-ui,-apple-system,sans-serif}
+  .py-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#fff;border:1px solid #e2dcec;border-radius:12px;padding:10px 12px;position:sticky;top:8px;z-index:20;box-shadow:0 4px 14px rgba(36,31,49,.08)}
+  .py-bar-label{font-size:.8rem;font-weight:700;color:#6b6478}
+  .py-bar input[type=date]{padding:8px 10px;border:1px solid #d8d5e0;border-radius:8px;font-size:.88rem;outline:none}
+  .py-bar input[type=date]:focus{border-color:#6a1b9a;box-shadow:0 0 0 3px rgba(106,27,154,.15)}
+  .py-search{flex:1;min-width:160px;padding:8px 12px;border:1px solid #d8d5e0;border-radius:999px;font-size:.85rem;outline:none;background:#faf8fd}
+  .py-search:focus{border-color:#6a1b9a;box-shadow:0 0 0 3px rgba(106,27,154,.15);background:#fff}
+  .py-btn{padding:8px 14px;border:none;border-radius:8px;cursor:pointer;font-weight:700;font-size:.8rem;color:#fff;transition:filter .12s,transform .06s}
+  .py-btn:hover{filter:brightness(1.1)} .py-btn:active{transform:scale(.97)} .py-btn:disabled{opacity:.55;cursor:not-allowed}
+  .py-btn.primary{background:linear-gradient(120deg,#6a1b9a,#4527a0);box-shadow:0 4px 12px rgba(106,27,154,.25)}
+  .py-btn.ghost{background:#e5e1ea;color:#3a3444}
+  .py-stats{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}
+  .py-stat{background:#fff;border:1px solid #e2dcec;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+  .py-stat small{font-size:.68rem;letter-spacing:.6px;text-transform:uppercase;color:#7a7488;font-weight:700}
+  .py-stat strong{font-size:1.25rem;color:#241f31}
+  .py-stat span{font-size:.75rem;color:#6b6478}
+  .py-stat.main{background:linear-gradient(120deg,#ede7f6,#e8eaf6);border-color:#d9cff0}
+  .py-stat.main strong{font-size:1.6rem;color:#4527a0}
+  .py-card{background:#fff;border:1px solid #e2dcec;border-top:3px solid #6a1b9a;border-radius:12px;overflow:hidden}
+  .py-h{margin:0;padding:12px 16px;font-size:1rem;color:#6a1b9a;background:linear-gradient(90deg,#f6f2fb,#fff);border-bottom:1px solid #e2dcec}
+  .py-h.blue{color:#1565c0;background:linear-gradient(90deg,#e3f2fd,#fff)}
+  .py-scroll{overflow:auto;max-height:420px}
+  .py-scroll::-webkit-scrollbar{width:8px;height:8px}
+  .py-scroll::-webkit-scrollbar-track{background:#efeaf6}
+  .py-scroll::-webkit-scrollbar-thumb{background:#b39ddb;border-radius:8px}
+  .py-scroll::-webkit-scrollbar-thumb:hover{background:#6a1b9a}
+  .py-table{width:100%;border-collapse:collapse;font-size:.85rem}
+  .py-table th{text-align:left;padding:9px 12px;font-size:.68rem;letter-spacing:.5px;text-transform:uppercase;color:#7a7488;background:#faf8fd;border-bottom:1px solid #ece8f3;position:sticky;top:0;z-index:2}
+  .py-table td{padding:9px 12px;border-bottom:1px solid #f2eff7}
+  .py-table tbody tr{transition:background .12s}
+  .py-table tbody tr:hover{background:#faf8fd}
+  .py-sort{background:none;border:none;cursor:pointer;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;padding:0}
+  .py-sort:hover{color:#6a1b9a}
+  .py-amt{font-weight:800;color:#2e7d32}
+  .py-chip{display:inline-block;padding:3px 10px;border-radius:999px;background:#ede7f6;color:#4527a0;font-size:.72rem;font-weight:700}
+  .py-acts{display:flex;gap:6px;flex-wrap:wrap}
+  .py-empty{text-align:center;color:#94a3b8;padding:18px !important}
+  .py-backdrop{position:fixed;inset:0;background:rgba(24,17,38,.55);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;animation:pyFade .15s ease}
+  @keyframes pyFade{from{opacity:0}to{opacity:1}}
+  .py-modal{background:#fff;border-radius:14px;border-top:4px solid #6a1b9a;width:100%;max-width:420px;max-height:92vh;overflow-y:auto;padding:22px;animation:pyUp .18s ease}
+  @keyframes pyUp{from{transform:translateY(10px);opacity:.5}to{transform:none;opacity:1}}
+  .py-modal.wide{max-width:640px}
+  .py-modal::-webkit-scrollbar{width:8px}
+  .py-modal::-webkit-scrollbar-track{background:#efeaf6}
+  .py-modal::-webkit-scrollbar-thumb{background:#b39ddb;border-radius:8px}
+  .py-modal h3{margin:0 0 4px}
+  .py-modal-sub{margin:0 0 12px;color:#6b6478;font-size:.82rem}
+  .py-modal-amt{font-size:1.6rem;font-weight:900;color:#4527a0;margin-bottom:14px}
+  .py-label{display:block;font-size:.75rem;font-weight:700;color:#6a1b9a;margin:10px 0 4px}
+  .py-modal select,.py-modal input{width:100%;padding:10px;border:1px solid #d8d5e0;border-radius:8px;font-size:.88rem;outline:none;background:#fff}
+  .py-modal select:focus,.py-modal input:focus{border-color:#6a1b9a;box-shadow:0 0 0 3px rgba(106,27,154,.15)}
+  .py-err{background:#ffebee;color:#c62828;padding:10px;border-radius:8px;font-size:.82rem;font-weight:600;margin:12px 0 0}
+  .py-warn{background:#fff8e1;color:#8d6e63;padding:10px;border-radius:8px;font-size:.8rem;font-weight:600;margin:10px 0 0}
+  .py-modal-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+  .py-modal-total{margin-top:12px;font-size:.95rem}
+  .py-modal-total strong{color:#2e7d32;font-size:1.1rem}
+  .py-toast{position:fixed;right:16px;bottom:16px;background:#2e7d32;color:#fff;font-weight:700;padding:12px 18px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:10000;animation:pyUp .2s ease}
+  .slip{border:1px solid #d8d5e0;border-radius:10px;padding:18px;background:#fff}
+  .slip-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #241f31;padding-bottom:8px;margin-bottom:12px}
+  .slip-head strong{font-size:1.05rem}
+  .slip-head span{font-size:.75rem;letter-spacing:1px;font-weight:800;color:#6a1b9a}
+  .slip-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+  .slip-meta small{display:block;color:#6b6478;font-size:.68rem;text-transform:uppercase;letter-spacing:.5px}
+  .slip-meta strong{font-size:.88rem}
+  .slip-table{width:100%;border-collapse:collapse;font-size:.8rem}
+  .slip-table th,.slip-table td{border:1px solid #d8d5e0;padding:6px 8px;text-align:left}
+  .slip-table th{background:#f6f2fb;font-size:.68rem;text-transform:uppercase;letter-spacing:.5px}
+  .slip-table tfoot td{font-weight:900;background:#ede7f6}
+  .slip-foot{display:flex;justify-content:space-between;margin-top:24px;font-size:.8rem;color:#3a3444}
+  @media (max-width:760px){.py-stats{grid-template-columns:1fr}}
+  @media print{
+    body *{visibility:hidden}
+    .slip,.slip *{visibility:visible}
+    .slip{position:absolute;left:0;top:0;width:100%;border:none;border-radius:0;padding:24px}
+    .no-print{display:none !important}
+  }
+`;

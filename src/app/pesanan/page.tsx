@@ -41,11 +41,8 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const statusFilter = (resolvedSearchParams.status as string) || "";
   const startDate = (resolvedSearchParams.startDate as string) || "";
   const endDate = (resolvedSearchParams.endDate as string) || "";
-  const searchId = (resolvedSearchParams.searchId as string) || "";
   const channelFilter = (resolvedSearchParams.channel as string) || "";
-
-  // ✅ LOGIKA BARU: default HANYA online. Tampilkan offline kalau user eksplisit minta.
-  const showOffline = (resolvedSearchParams.showOffline as string) === "true";
+  // ✅ HAPUS: searchId dan showOffline tidak lagi diproses di sini
 
   let orders: any[] = [];
   let settlements: any[] = [];
@@ -77,18 +74,13 @@ export default async function PesananPage({ searchParams }: PageProps) {
         `id, external_order_id, status, created_at, total_amount, store_id, shop_id, platform_id, platforms (name), stores (name), order_items (quantity, skus (sku_code, products(name)))`
       )
       .in("status", allowedStatuses)
-      .eq("store_id", storeId);
-
-    // ✅ DEFAULT: hanya pesanan online (shop_id tidak null).
-    //    Kalau user centang "Tampilkan offline", barulah skip filter ini.
-    if (!showOffline) {
-      query = query.not("shop_id", "is", null);
-    }
+      .eq("store_id", storeId)
+      .not("shop_id", "is", null); // ✅ HARDCODED: Selalu exclude offline
 
     if (statusFilter) query = query.eq("status", statusFilter);
     if (startDate) query = query.gte("created_at", `${startDate}T00:00:00Z`);
     if (endDate) query = query.lte("created_at", `${endDate}T23:59:59Z`);
-    if (searchId) query = query.ilike("external_order_id", `%${searchId}%`);
+    // ✅ HAPUS: if (searchId) query... (dipindah ke OrderTable)
     if (channelFilter) query = query.eq("shop_id", channelFilter);
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
@@ -104,12 +96,10 @@ export default async function PesananPage({ searchParams }: PageProps) {
         <TabNavigation activeTab={activeTab} />
 
         <FilterLogistik
-          searchId={searchId}
           startDate={startDate}
           endDate={endDate}
           statusFilter={statusFilter}
           channelFilter={channelFilter}
-          showOffline={showOffline}
           channelOptions={channelOptions}
         />
 

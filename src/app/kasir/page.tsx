@@ -1,5 +1,6 @@
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId } from "@/lib/auth/role";
+import { isSpendable } from "@/lib/accounts";
 import { prosesKasir } from "./actions";
 import FormKasir from "@/components/kasir/FormKasir";
 
@@ -24,12 +25,13 @@ export default async function KasirPage() {
     id: s.id, name: (s.products as any)?.name, sku_code: s.sku_code, sell_price: s.sell_price
   }));
 
-  const { data: cashAccounts } = await supabaseServer
+  const { data: cashData } = await supabaseServer
     .from("cash_accounts")
-    .select("id, name")
+    .select("id, name, kind, is_active")
     .eq("store_id", storeId)
     .eq("is_active", true)
     .order("name");
+  const cashAccounts = (cashData || []).filter(isSpendable);
 
   const { data: offlinePlatform } = await supabaseServer
     .from("platforms").select("id").eq("name", "Offline").maybeSingle();
@@ -64,7 +66,7 @@ export default async function KasirPage() {
       `}</style>
 
       <h1 className="kasir-title">Kasir Offline</h1>
-      <FormKasir action={prosesKasir} skus={skus} cashAccounts={cashAccounts || []} />
+      <FormKasir action={prosesKasir} skus={skus} cashAccounts={cashAccounts} />
 
       <h2 className="kasir-sub">Riwayat Transaksi Offline Terakhir</h2>
       <div className="card kasir-table-scroll" style={{ padding: 0 }}>

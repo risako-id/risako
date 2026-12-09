@@ -176,4 +176,32 @@ export default async function PesananPage({ searchParams }: PageProps) {
       <div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
           <h1 style={{ margin: 0 }}>Pesanan Online</h1>
-          <ChannelWizard activeStoreId={storeId
+          <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
+        </div>
+
+        <TabNavigation activeTab={activeTab} />
+
+        <SyncHistoryModal logs={syncLogs} />
+        <SaldoCard total={total} channels={channels} />
+        <MarketplaceMoneyPanel
+          platforms={platformWallets}
+          targetNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
+        />
+        <SettledTable settlements={settlements} />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+        <h1 style={{ margin: 0 }}>Pesanan Online</h1>
+        <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
+      </div>
+      <TabNavigation activeTab={activeTab} />
+      <div style={{ padding: "40px", textAlign: "center", color: "#888" }}>
+        Tab tidak dikenali.
+      </div>
+    </div>
+  );
+}

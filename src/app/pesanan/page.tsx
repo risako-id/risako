@@ -43,7 +43,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const endDate = (resolvedSearchParams.endDate as string) || "";
   const searchId = (resolvedSearchParams.searchId as string) || "";
   const channelFilter = (resolvedSearchParams.channel as string) || "";
-  const excludeOffline = (resolvedSearchParams.excludeOffline as string) === "true"; // ✅ TAMBAH INI
+  const excludeOffline = (resolvedSearchParams.excludeOffline as string) === "true";
 
   let orders: any[] = [];
   let settlements: any[] = [];
@@ -60,6 +60,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
       "RETURNED",
       "CANCELLED",
     ];
+
     const { data: tokens } = await supabaseServer
       .from("tiktok_tokens")
       .select("shop_id, store_id, stores (name)");
@@ -74,11 +75,11 @@ export default async function PesananPage({ searchParams }: PageProps) {
         `id, external_order_id, status, created_at, total_amount, store_id, shop_id, platform_id, platforms (name), stores (name), order_items (quantity, skus (sku_code, products(name)))`
       )
       .in("status", allowedStatuses)
-      .eq("store_id", storeId); // ✅ TAMBAH filter store_id
+      .eq("store_id", storeId);
 
-    // ✅ TAMBAH: Filter exclude offline
+    // ✅ FILTER OFFLINE: penanda = shop_id NULL (bukan platform_id)
     if (excludeOffline) {
-      query = query.not("platform_id", "is", null); // Hanya pesanan dengan platform_id
+      query = query.not("shop_id", "is", null);
     }
 
     if (statusFilter) query = query.eq("status", statusFilter);
@@ -89,7 +90,32 @@ export default async function PesananPage({ searchParams }: PageProps) {
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
     orders = data || [];
-  } else if (activeTab === "terbayar") {
+
+    return (
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+          <h1 style={{ margin: 0 }}>Pesanan Online</h1>
+          <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
+        </div>
+
+        <TabNavigation activeTab={activeTab} />
+
+        <FilterLogistik
+          searchId={searchId}
+          startDate={startDate}
+          endDate={endDate}
+          statusFilter={statusFilter}
+          channelFilter={channelFilter}
+          excludeOffline={excludeOffline}
+          channelOptions={channelOptions}
+        />
+
+        <OrderTable orders={orders} />
+      </div>
+    );
+  }
+
+  if (activeTab === "terbayar") {
     const { data: settlementsData } = await supabaseServer
       .from("settlements")
       .select(
@@ -142,6 +168,25 @@ export default async function PesananPage({ searchParams }: PageProps) {
       .order("created_at", { ascending: false })
       .limit(100);
     syncLogs = syncLogsData || [];
+
+    return (
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+          <h1 style={{ margin: 0 }}>Pesanan Online</h1>
+          <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
+        </div>
+
+        <TabNavigation activeTab={activeTab} />
+
+        <SyncHistoryModal logs={syncLogs} />
+        <SaldoCard total={total} channels={channels} />
+        <MarketplaceMoneyPanel
+          platforms={platformWallets}
+          targetNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
+        />
+        <SettledTable settlements={settlements} />
+      </div>
+    );
   }
 
   return (
@@ -150,35 +195,10 @@ export default async function PesananPage({ searchParams }: PageProps) {
         <h1 style={{ margin: 0 }}>Pesanan Online</h1>
         <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
       </div>
-
       <TabNavigation activeTab={activeTab} />
-
-      {activeTab === "logistik" && (
-        <>
-          <FilterLogistik
-            searchId={searchId}
-            startDate={startDate}
-            endDate={endDate}
-            statusFilter={statusFilter}
-            channelFilter={channelFilter}
-            excludeOffline={excludeOffline} // ✅ TAMBAH INI
-            channelOptions={channelOptions}
-          />
-          <OrderTable orders={orders} />
-        </>
-      )}
-
-      {activeTab === "terbayar" && (
-        <>
-          <SyncHistoryModal logs={syncLogs} />
-          <SaldoCard total={total} channels={channels} />
-          <MarketplaceMoneyPanel
-            platforms={platformWallets}
-            targetNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
-          />
-          <SettledTable settlements={settlements} />
-        </>
-      )}
+      <div style={{ padding: "40px", textAlign: "center", color: "#888" }}>
+        Tab tidak dikenali.
+      </div>
     </div>
   );
 }

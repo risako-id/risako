@@ -32,6 +32,7 @@ export default function ProduksiKiosk() {
   const [skus, setSkus] = useState<any[]>([]);
   const [raws, setRaws] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
+  const [historyError, setHistoryError] = useState("");
   const [skuId, setSkuId] = useState("");
   const [qty, setQty] = useState("");
   const [note, setNote] = useState("");
@@ -51,7 +52,9 @@ export default function ProduksiKiosk() {
       setPesan(res.message); return;
     }
     setWho({ name: res.name ?? "", label: res.label ?? "" });
-    setSkus(res.skus ?? []); setRaws(res.raws ?? []); setHistory(res.history ?? []);
+    setSkus(res.skus ?? []); setRaws(res.raws ?? []);
+    setHistory(res.history ?? []);
+    setHistoryError("");
     setPesan("");
   }
 
@@ -205,20 +208,36 @@ export default function ProduksiKiosk() {
         <div className="pr-card pr-wide">
           <h2 className="pr-h blue">📋 Riwayat Produksi</h2>
           <div className="pr-scroll">
-            {history.length === 0 && <p className="pr-empty">Belum ada riwayat.</p>}
-            {history.map((h) => (
-              <div key={h.id} className="pr-hist">
-                <span className="pr-hist-main">
-                  <strong>{h.products?.name}</strong>
-                  <small>
-                    {tglID(h.created_at)} · oleh {h.employees?.name}
-                    {h.validator?.name ? ` · QC: ${h.validator.name}` : ""}
-                  </small>
-                </span>
-                <span className="pr-qty">{h.qty_produced} pcs</span>
-                <span className={`pr-badge ${h.status === "pending" ? "wait" : "done"}`}>{h.status === "pending" ? "⏳ QC" : "✅ Valid"}</span>
+            {historyError && <p className="pr-err" style={{ margin: "0 16px 16px" }}>{historyError}</p>}
+            {history.length === 0 && !historyError && (
+              <div className="pr-empty-state">
+                <div style={{ fontSize: "2.5rem", marginBottom: 8 }}>📭</div>
+                <p style={{ margin: 0, fontWeight: 600 }}>Belum ada riwayat produksi.</p>
+                <p style={{ margin: "4px 0 0", fontSize: ".8rem", color: "#6b6478" }}>
+                  Laporan produksi akan muncul di sini setelah kamu lapor.
+                </p>
               </div>
-            ))}
+            )}
+            {history.map((h) => {
+              const workers = (h as any).workers || [];
+              const workerNames = workers.map((w: any) => w.employees?.name).filter(Boolean).join(", ");
+              return (
+                <div key={h.id} className="pr-hist">
+                  <span className="pr-hist-main">
+                    <strong>{h.products?.name || "Produk tidak diketahui"}</strong>
+                    <small>
+                      {tglID(h.created_at)} · Submitter: {h.employees?.name || "-"}
+                      {workerNames ? ` · Pekerja: ${workerNames}` : ""}
+                      {h.validator?.name ? ` · QC: ${h.validator.name}` : ""}
+                    </small>
+                  </span>
+                  <span className="pr-qty">{h.qty_produced} pcs</span>
+                  <span className={`pr-badge ${h.status === "pending" ? "wait" : "done"}`}>
+                    {h.status === "pending" ? "⏳ QC" : "✅ Valid"}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -269,6 +288,7 @@ const CSS = `
   .pr-scroll::-webkit-scrollbar-thumb{background:#ffb74d;border-radius:8px}
   .pr-scroll::-webkit-scrollbar-thumb:hover{background:#e65100}
   .pr-empty{color:#94a3b8;text-align:center;padding:16px}
+  .pr-empty-state{text-align:center;padding:24px 16px;color:#6b6478}
   .pr-stock{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;background:#faf8fd;border:1px solid #e2dcec;border-radius:10px;font-size:.86rem}
   .pr-stock small{color:#6b6478}
   .pr-stock.low{background:#ffebee;border-color:#ffcdd2;color:#c62828}

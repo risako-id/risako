@@ -47,32 +47,31 @@ function dateKey(iso: string) {
   }).format(new Date(iso));
 }
 
-// Persingkat UUID jadi 8 karakter pertama
 function shortId(id: string | null | undefined) {
   if (!id) return null;
   return id.length > 8 ? id.slice(0, 8) : id;
 }
 
-// Parse note untuk extract info terstruktur
 function parseNote(note: string | null) {
   if (!note) return { main: "", workers: null, validator: null, orderId: null };
   
-  // Pattern: "Hasil Produksi divalidasi: 10 pcs (order abc-123...) | Pekerja: A, B | Validator: C"
   const orderMatch = note.match(/\(order\s+([a-f0-9-]+)/i);
-  const workerMatch = note.match(/\|?\s*Pekerja\s*:\s*([^-|]+?)(?:\s*\||$)/i);
-  const validatorMatch = note.match(/\|?\s*Validator\s*:\s*([^-|]+?)(?:\s*\||$)/i);
+  const workerMatch = note.match(/Pekerja\s*:\s*([^|]+)/i);
+  const validatorMatch = note.match(/Validator\s*:\s*([^|]+)/i);
   
-  // Ambil teks sebelum pipe pertama atau sebelum "(order"
   let main = note;
   const pipeIdx = note.indexOf("|");
   if (pipeIdx > 0) main = note.slice(0, pipeIdx).trim();
   const orderIdx = main.indexOf("(order");
   if (orderIdx > 0) main = main.slice(0, orderIdx).trim();
   
+  const workers = workerMatch?.[1]?.trim();
+  const validator = validatorMatch?.[1]?.trim();
+  
   return {
     main,
-    workers: workerMatch?.[1]?.trim() || null,
-    validator: validatorMatch?.[1]?.trim() || null,
+    workers: (workers && workers !== "-") ? workers : null,
+    validator: (validator && validator !== "-") ? validator : null,
     orderId: orderMatch?.[1] || null,
   };
 }
@@ -140,14 +139,12 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
       <InvModal open={open} onClose={() => setOpen(false)} title="Riwayat Stok"
         subtitle={`${name} • satuan ${unit}`} maxWidth={620}>
 
-        {/* Ringkasan */}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
           <span className="inv-badge ok">📥 Masuk +{totalIn.toLocaleString("id-ID")}</span>
           <span className="inv-badge bad">📤 Keluar −{totalOut.toLocaleString("id-ID")}</span>
           <span className="inv-badge">{rows.length} mutasi</span>
         </div>
 
-        {/* Filter */}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
           {pill("all", "Semua")}{pill("in", "Masuk")}{pill("out", "Keluar")}{pill("adj", "Koreksi")}
         </div>
@@ -160,7 +157,6 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
             style={{ padding: "8px 10px", border: "1px solid #d8d5e0", borderRadius: 6, fontSize: ".85rem" }} />
         </div>
 
-        {/* Isi */}
         {loading ? (
           <InvEmpty icon="⏳" text="Memuat riwayat…" />
         ) : error ? (
@@ -182,7 +178,6 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
                 <div key={r.id} className="inv-tl">
                   <div className="inv-tl-ic" style={{ background: icBg }}>{m.icon}</div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    {/* Header: tipe + qty */}
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 4 }}>
                       <span className="inv-chip" style={isAdj ? { background: "#fff3e0", color: "#ef6c00" } : undefined}>{m.label}</span>
                       <strong style={{ color: qtyColor, fontSize: "1rem" }}>
@@ -190,7 +185,6 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
                       </strong>
                     </div>
 
-                    {/* Deskripsi utama */}
                     {parsed.main && (
                       <p style={{ margin: "4px 0 0", fontSize: ".85rem", color: "#241f31", lineHeight: 1.45, fontWeight: 500 }}>
                         {parsed.main}
@@ -204,17 +198,16 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
                       </p>
                     )}
 
-                    {/* Meta info: actor, pekerja, validator */}
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, fontSize: ".75rem" }}>
                       <span className="inv-chip" style={{ background: "#e3f2fd", color: "#1565c0" }}>
                         📝 {actor}
                       </span>
-                      {parsed.workers && parsed.workers !== "-" && (
+                      {parsed.workers && (
                         <span className="inv-chip" style={{ background: "#f3e5f5", color: "#6a1b9a" }}>
                           👷 {parsed.workers}
                         </span>
                       )}
-                      {parsed.validator && parsed.validator !== "-" && (
+                      {parsed.validator && (
                         <span className="inv-chip" style={{ background: "#e8f5e9", color: "#2e7d32" }}>
                           ✅ {parsed.validator}
                         </span>
@@ -226,7 +219,6 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
                       )}
                     </div>
 
-                    {/* Waktu */}
                     <div style={{ fontSize: ".72rem", color: "#9a94a8", marginTop: 6 }}>
                       🕒 {fmtTime(r.at)} • {relTime(r.at)}
                     </div>
@@ -243,7 +235,6 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
           </div>
         )}
 
-        {/* Footer */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14, paddingTop: 12, borderTop: "1px solid #f0edf5", fontSize: ".78rem", color: "#7a7488" }}>
           <span>{filtered.length} dari {rows.length} riwayat (maks 200 terbaru)</span>
           <button type="button" className="inv-btn save" onClick={load} disabled={loading}>🔄 Refresh</button>

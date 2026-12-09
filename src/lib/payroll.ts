@@ -6,7 +6,6 @@ export type PayrollRow = { employee_id: string; name: string; division: string; 
 export type PaymentRow = { id: string; employee_name: string; amount: number; wallet_name: string; period_start: string; period_end: string; days_count: number; paid_at: string; items: DayItem[] };
 export type Wallet = { id: string; name: string; type: "asset" | "liability" };
 
-// Sumber dana = kas/bank + utang/kredit. Platform/transit tidak boleh jadi sumber bayar gaji.
 export async function listWallets(storeId: string): Promise<Wallet[]> {
   const { data, error } = await supabaseServer
     .from("cash_accounts")
@@ -35,8 +34,6 @@ export async function computePayroll(storeId: string, endDate: string) {
     supabaseServer.from("attendances")
       .select("id, employee_id, date, clock_in, clock_out, employees(name, divisions(id, label, base_role, commission_rate))")
       .eq("store_id", storeId).lte("date", endDate).not("clock_in", "is", null),
-    // Basis waktu = WAKTU LAPOR (created_at), bukan waktu validasi,
-    // supaya komisi jatuh ke shift yang mengerjakan.
     supabaseServer.from("production_orders")
       .select("id, qty_produced, created_at, employee_id")
       .eq("store_id", storeId).eq("status", "validated").lt("created_at", endISO),
@@ -48,7 +45,6 @@ export async function computePayroll(storeId: string, endDate: string) {
     if (!cur || String(p.period_end) > cur) lastEnd.set(p.employee_id, String(p.period_end));
   }
 
-  // Pekerja credited per order
   const orderIds = (orders || []).map((o: any) => o.id);
   const workersByOrder = new Map<string, string[]>();
   if (orderIds.length > 0) {
@@ -61,22 +57,23 @@ export async function computePayroll(storeId: string, endDate: string) {
       workersByOrder.get(w.production_order_id)!.push(w.employee_id);
     }
   }
-
-  // Divisi + rate tiap pekerja (untuk pool per divisi)
-  const workerIds = [...new Set([...workersByOrder.values()].flat())];
-  const empDiv = new Map<string, { id: string; label: string; rate: number }>();
-  if (workerIds.length > 0) {
-    const { data: emps } = await supabaseServer
-      .from("employees")
-      .select("id, divisions(id, label, commission_rate)")
-      .in("id", workerIds);
-    for (const e of emps || []) {
-      const d: any = (e as any).divisions;
-      if (d) empDiv.set(e.id, { id: d.id, label: d.label, rate: Number(d.commission_rate || 0) });
+  // FALLBACK: order tanpa worker -> pakai submitter
+  for (const o of orders || []) {
+    if ((workersByOrder.get(o.id) || []).length === 0 && o.employee_id) {
+      workersByOrder.set(o.id, [o.employee_id]);
     }
   }
 
-  // Index order per tanggal lapor
+  // Rate dari JOIN absensi (paling akurat)
+  const empDiv = new Map<string, { id: string; label: string; rate: number }>();
+  for (const a of atts || []) {
+    const emp: any = (a as any).employees;
+    const div: any = emp?.divisions;
+    if (div && !empDiv.has(a.employee_id)) {
+      empDiv.set(a.employee_id, { id: div.id, label: div.label, rate: Number(div.commission_rate || 0) });
+    }
+  }
+
   type O = { id: string; qty: number; ts: number; date: string };
   const ordersByDate = new Map<string, O[]>();
   for (const o of orders || []) {
@@ -102,25 +99,21 @@ export async function computePayroll(storeId: string, endDate: string) {
     const outT = a.clock_out ? new Date(a.clock_out).getTime() : Infinity;
 
     for (const o of ordersByDate.get(date) || []) {
-      // Hanya order yang waktu lapornya berada DALAM shift ini
       if (o.ts < inT || o.ts > outT) continue;
       const workers = workersByOrder.get(o.id) || [];
       if (!workers.includes(a.employee_id)) continue;
 
-      // Bagi rata within divisi yang sama (pool = qty x rate divisi)
       const groups = new Map<string, string[]>();
       for (const wid of workers) {
         const key = empDiv.get(wid)?.id || "unknown";
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push(wid);
       }
-      const myDiv = empDiv.get(a.employee_id);
-      const group = groups.get(myDiv?.id || "unknown") || [a.employee_id];
-      const rate = myDiv?.rate ?? Number(div.commission_rate || 0);
-      const pool = o.qty * rate;
+      const myDiv = empDiv.get(a.employee_id) || { id: div.id, label: div.label, rate: Number(div.commission_rate || 0) };
+      const group = groups.get(myDiv.id) || [a.employee_id];
+      const pool = o.qty * myDiv.rate;
       if (pool <= 0) continue;
-      const headcount = group.length;
-      const share = pool / headcount;
+      const share = pool / group.length;
 
       if (!perEmp.has(a.employee_id)) {
         perEmp.set(a.employee_id, {
@@ -129,7 +122,7 @@ export async function computePayroll(storeId: string, endDate: string) {
         });
       }
       const row = perEmp.get(a.employee_id)!;
-      row.items.push({ date, division: myDiv?.label || div.label, output: o.qty, pool, headcount, share });
+      row.items.push({ date, division: myDiv.label, output: o.qty, pool, headcount: group.length, share });
       row.amount += share;
       if (date < row.period_start) row.period_start = date;
 

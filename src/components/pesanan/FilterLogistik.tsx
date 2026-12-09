@@ -8,22 +8,18 @@ interface ChannelOption {
 }
 
 interface FilterLogistikProps {
-  searchId: string;
   startDate: string;
   endDate: string;
   statusFilter: string;
   channelFilter: string;
-  showOffline?: boolean; // ✅ Ganti dari excludeOffline
   channelOptions: ChannelOption[];
 }
 
 export default function FilterLogistik({
-  searchId,
   startDate,
   endDate,
   statusFilter,
   channelFilter,
-  showOffline = false, // ✅ Default: TIDAK tampilkan offline
   channelOptions,
 }: FilterLogistikProps) {
   const router = useRouter();
@@ -35,28 +31,24 @@ export default function FilterLogistik({
 
     params.set('tab', 'logistik');
 
-    const searchIdVal = formData.get('searchId') as string;
     const startDateVal = formData.get('startDate') as string;
     const endDateVal = formData.get('endDate') as string;
     const statusVal = formData.get('status') as string;
     const channelVal = formData.get('channel') as string;
-    const showOfflineVal = formData.get('showOffline') === 'on';
 
-    if (searchIdVal) params.set('searchId', searchIdVal);
     if (startDateVal) params.set('startDate', startDateVal);
     if (endDateVal) params.set('endDate', endDateVal);
     if (statusVal) params.set('status', statusVal);
     if (channelVal) params.set('channel', channelVal);
-    if (showOfflineVal) params.set('showOffline', 'true'); // ✅ Hanya tambah kalau dicentang
 
     router.push(`/pesanan?${params.toString()}`);
   };
 
   const handleReset = () => {
-    router.push('/pesanan?tab=logistik'); // ✅ Reset = kembali ke default (tanpa showOffline)
+    router.push('/pesanan?tab=logistik');
   };
 
-  const hasActiveFilters = searchId || startDate || endDate || statusFilter || channelFilter || showOffline;
+  const hasActiveFilters = startDate || endDate || statusFilter || channelFilter;
 
   return (
     <div style={{
@@ -103,15 +95,6 @@ export default function FilterLogistik({
             marginBottom: '16px'
           }}>
             <div>
-              <label style={labelStyle}>ID Pesanan</label>
-              <input
-                name="searchId"
-                defaultValue={searchId}
-                placeholder="Contoh: POS-1796..."
-                style={inputStyle}
-              />
-            </div>
-            <div>
               <label style={labelStyle}>Dari Tanggal</label>
               <input name="startDate" type="date" defaultValue={startDate} style={inputStyle} />
             </div>
@@ -139,30 +122,6 @@ export default function FilterLogistik({
                   <option key={c.shop_id} value={c.shop_id}>{c.label}</option>
                 ))}
               </select>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'end' }}>
-              <label style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                cursor: 'pointer',
-                padding: '10px 12px',
-                border: '1px solid #ddd',
-                borderRadius: '8px',
-                background: '#fafafa',
-                width: '100%',
-                boxSizing: 'border-box'
-              }}>
-                <input
-                  name="showOffline"
-                  type="checkbox"
-                  defaultChecked={showOffline} // ✅ Default false (unchecked)
-                  style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#1565c0' }}
-                />
-                <span style={{ fontSize: '0.9rem', color: '#333', fontWeight: '500' }}>
-                  Tampilkan pesanan offline
-                </span>
-              </label>
             </div>
           </div>
 

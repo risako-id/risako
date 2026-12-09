@@ -13,7 +13,7 @@ interface FilterLogistikProps {
   endDate: string;
   statusFilter: string;
   channelFilter: string;
-  excludeOffline?: boolean;
+  showOffline?: boolean; // ✅ Ganti dari excludeOffline
   channelOptions: ChannelOption[];
 }
 
@@ -23,7 +23,7 @@ export default function FilterLogistik({
   endDate,
   statusFilter,
   channelFilter,
-  excludeOffline = true,
+  showOffline = false, // ✅ Default: TIDAK tampilkan offline
   channelOptions,
 }: FilterLogistikProps) {
   const router = useRouter();
@@ -40,23 +40,23 @@ export default function FilterLogistik({
     const endDateVal = formData.get('endDate') as string;
     const statusVal = formData.get('status') as string;
     const channelVal = formData.get('channel') as string;
-    const excludeOfflineVal = formData.get('excludeOffline') === 'on';
+    const showOfflineVal = formData.get('showOffline') === 'on';
 
     if (searchIdVal) params.set('searchId', searchIdVal);
     if (startDateVal) params.set('startDate', startDateVal);
     if (endDateVal) params.set('endDate', endDateVal);
     if (statusVal) params.set('status', statusVal);
     if (channelVal) params.set('channel', channelVal);
-    if (excludeOfflineVal) params.set('excludeOffline', 'true');
+    if (showOfflineVal) params.set('showOffline', 'true'); // ✅ Hanya tambah kalau dicentang
 
     router.push(`/pesanan?${params.toString()}`);
   };
 
   const handleReset = () => {
-    router.push('/pesanan?tab=logistik');
+    router.push('/pesanan?tab=logistik'); // ✅ Reset = kembali ke default (tanpa showOffline)
   };
 
-  const hasActiveFilters = searchId || startDate || endDate || statusFilter || channelFilter || excludeOffline;
+  const hasActiveFilters = searchId || startDate || endDate || statusFilter || channelFilter || showOffline;
 
   return (
     <div style={{
@@ -154,13 +154,13 @@ export default function FilterLogistik({
                 boxSizing: 'border-box'
               }}>
                 <input
-                  name="excludeOffline"
+                  name="showOffline"
                   type="checkbox"
-                  defaultChecked={excludeOffline}
+                  defaultChecked={showOffline} // ✅ Default false (unchecked)
                   style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#1565c0' }}
                 />
                 <span style={{ fontSize: '0.9rem', color: '#333', fontWeight: '500' }}>
-                  Sembunyikan Offline
+                  Tampilkan pesanan offline
                 </span>
               </label>
             </div>

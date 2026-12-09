@@ -36,7 +36,7 @@ export default function OrderTable({ orders }: OrderTableProps) {
     };
     const c = config[status] || { bg: '#eeeeee', color: '#666', icon: '?' };
     const label = status.replace(/_/g, ' ');
-    
+
     return (
       <span style={{
         background: c.bg, color: c.color, padding: '6px 12px',
@@ -59,12 +59,10 @@ export default function OrderTable({ orders }: OrderTableProps) {
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
-    alert('ID Pesanan disalin!'); // Bisa diganti toast notification
   };
 
   return (
     <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid #e0e0e0', borderRadius: '12px', background: 'white' }}>
-      {/* Header Tabel */}
       <div style={{
         padding: '16px 20px', borderBottom: '1px solid #e0e0e0',
         background: '#fafafa', display: 'flex', justifyContent: 'space-between', alignItems: 'center'
@@ -74,7 +72,6 @@ export default function OrderTable({ orders }: OrderTableProps) {
         </h3>
       </div>
 
-      {/* Desktop Table */}
       <div style={{ overflowX: 'auto' }} className="desktop-table-container">
         <table className="desktop-table" style={{
           width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', display: 'none'
@@ -139,7 +136,6 @@ export default function OrderTable({ orders }: OrderTableProps) {
         </table>
       </div>
 
-      {/* Mobile Card List */}
       <div className="mobile-cards" style={{ padding: '16px', display: 'none' }}>
         {orders.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>

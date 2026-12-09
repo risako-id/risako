@@ -23,8 +23,9 @@ export default async function KeuanganPage() {
 
   const all = accounts || [];
   const cashBank = all.filter((a) => a.type !== "liability" && a.kind !== "platform" && a.kind !== "transit");
-  const platforms = all.filter((a) => a.kind === "platform");
-  const transit = all.filter((a) => a.kind === "transit");
+  // Hanya tampilkan dompet platform/transit yang terhubung ke channel (punya shop_id)
+  const platforms = all.filter((a) => a.kind === "platform" && a.shop_id);
+  const transit = all.filter((a) => a.kind === "transit" && a.shop_id);
   const liabilities = all.filter((a) => a.type === "liability");
 
   const totalKas = cashBank.reduce((s, a) => s + Number(a.balance || 0), 0);
@@ -50,7 +51,6 @@ export default async function KeuanganPage() {
     .order("created_at", { ascending: false })
     .limit(15);
 
-  // Peta ID dompet → nama (untuk tujuan withdraw)
   const accountNameMap = Object.fromEntries(all.map((a) => [a.id, a.name]));
 
   return (
@@ -63,7 +63,6 @@ export default async function KeuanganPage() {
       </p>
 
       <div className="ku-stats">
-        {/* Kartu 1: Kas & Bank */}
         <details className="ku-stat green ku-expandable">
           <summary>
             <small>Kas & Bank</small>
@@ -82,7 +81,6 @@ export default async function KeuanganPage() {
           </div>
         </details>
 
-        {/* Kartu 2: Saldo Platform */}
         <details className="ku-stat blue ku-expandable">
           <summary>
             <small>Saldo Platform (escrow)</small>
@@ -97,11 +95,10 @@ export default async function KeuanganPage() {
                 <strong>{rp(Number(a.balance))}</strong>
               </div>
             ))}
-            {platforms.length === 0 && <div className="ku-detail-empty">Belum ada dompet platform.</div>}
+            {platforms.length === 0 && <div className="ku-detail-empty">Belum ada channel terhubung. Hubungkan via wizard di Pesanan Online.</div>}
           </div>
         </details>
 
-        {/* Kartu 3: Dana Dalam Perjalanan */}
         <details className="ku-stat amber ku-expandable">
           <summary>
             <small>Dana Dalam Perjalanan</small>
@@ -120,7 +117,6 @@ export default async function KeuanganPage() {
           </div>
         </details>
 
-        {/* Kartu 4: Total Kewajiban */}
         <details className="ku-stat red ku-expandable">
           <summary>
             <small>Total Kewajiban</small>

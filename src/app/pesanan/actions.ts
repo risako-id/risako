@@ -15,6 +15,7 @@ async function getAccount(accountId: string, storeId: string) {
   return data as any;
 }
 
+// Wizard: hubungkan channel → buat dompet platform dengan shop_id dari token → simpan pasangan withdraw
 export async function prepareChannel(fd: FormData) {
   const storeId = await getActiveStoreId();
   const platformKey = String(fd.get("platform") || "tiktok");
@@ -22,11 +23,24 @@ export async function prepareChannel(fd: FormData) {
   if (target.type === "liability" || target.kind === "platform" || target.kind === "transit") {
     throw new Error("Tujuan withdraw harus dompet kas/bank.");
   }
-  const wallet = await ensurePlatformWallet(supabaseServer, storeId, platformKey, null);
+
+  // Ambil shop_id dari token yang terhubung ke toko aktif
+  const { data: token } = await supabaseServer
+    .from("tiktok_tokens")
+    .select("shop_id")
+    .eq("store_id", storeId)
+    .not("shop_cipher", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!token?.shop_id) throw new Error("Belum ada token TikTok aktif untuk toko ini. Hubungkan channel dulu via OAuth.");
+
+  const wallet = await ensurePlatformWallet(supabaseServer, storeId, platformKey, token.shop_id);
   await supabaseServer.from("cash_accounts").update({ withdraw_target_id: target.id }).eq("id", wallet.id);
   refresh();
 }
 
+// Backup cron: menjalankan mesin sync yang sama, dengan jendela tarik pilihan
 export async function syncFinanceManual(fd: FormData) {
   const role = await getCurrentRole();
   if (role !== "owner") throw new Error("Hanya owner yang boleh menjalankan sync.");

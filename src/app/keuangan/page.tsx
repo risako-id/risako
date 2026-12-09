@@ -32,7 +32,6 @@ export default async function KeuanganPage() {
   const totalTransit = transit.reduce((s, a) => s + Number(a.balance || 0), 0);
   const totalUtangOwner = liabilities.reduce((s, a) => s + Number(a.balance || 0), 0);
 
-  // Query hutang supplier
   const { data: supplierDebts } = await supabaseServer
     .from("supplier_debts")
     .select("remaining_amount, due_date, status")
@@ -42,7 +41,6 @@ export default async function KeuanganPage() {
   const totalHutangSupplier = (supplierDebts || []).reduce((s, d) => s + Number(d.remaining_amount || 0), 0);
   const supplierDebtCount = supplierDebts?.length || 0;
   const overdueCount = (supplierDebts || []).filter((d) => d.due_date && new Date(d.due_date) < new Date()).length;
-
   const totalKewajiban = totalUtangOwner + totalHutangSupplier;
 
   const { data: history } = await supabaseServer
@@ -51,6 +49,9 @@ export default async function KeuanganPage() {
     .eq("store_id", storeId)
     .order("created_at", { ascending: false })
     .limit(15);
+
+  // Peta ID dompet → nama (untuk tujuan withdraw)
+  const accountNameMap = Object.fromEntries(all.map((a) => [a.id, a.name]));
 
   return (
     <div className="ku-wrap">
@@ -62,11 +63,64 @@ export default async function KeuanganPage() {
       </p>
 
       <div className="ku-stats">
-        <div className="ku-stat green"><small>Kas & Bank</small><strong>{rp(totalKas)}</strong><span>{cashBank.length} dompet</span></div>
-        <div className="ku-stat blue"><small>Saldo Platform (escrow)</small><strong>{rp(totalPlatform)}</strong><span>{platforms.length} dompet platform</span></div>
-        <div className="ku-stat amber"><small>Dana Dalam Perjalanan</small><strong>{rp(totalTransit)}</strong><span>{transit.length} dompet transit</span></div>
-        
-        {/* Kartu Total Kewajiban dengan expand inline */}
+        {/* Kartu 1: Kas & Bank */}
+        <details className="ku-stat green ku-expandable">
+          <summary>
+            <small>Kas & Bank</small>
+            <strong>{rp(totalKas)}</strong>
+            <span>{cashBank.length} dompet</span>
+            <span className="ku-chevron">▾</span>
+          </summary>
+          <div className="ku-detail">
+            {cashBank.map((a) => (
+              <div key={a.id} className="ku-detail-row">
+                <span>{a.name}</span>
+                <strong>{rp(Number(a.balance))}</strong>
+              </div>
+            ))}
+            {cashBank.length === 0 && <div className="ku-detail-empty">Belum ada dompet kas/bank.</div>}
+          </div>
+        </details>
+
+        {/* Kartu 2: Saldo Platform */}
+        <details className="ku-stat blue ku-expandable">
+          <summary>
+            <small>Saldo Platform (escrow)</small>
+            <strong>{rp(totalPlatform)}</strong>
+            <span>{platforms.length} dompet platform</span>
+            <span className="ku-chevron">▾</span>
+          </summary>
+          <div className="ku-detail">
+            {platforms.map((a) => (
+              <div key={a.id} className="ku-detail-row">
+                <span>{a.name}<br /><small>{a.withdraw_target_id ? `→ ${accountNameMap[a.withdraw_target_id] || "tujuan tidak dikenal"}` : "belum dipasangkan"}</small></span>
+                <strong>{rp(Number(a.balance))}</strong>
+              </div>
+            ))}
+            {platforms.length === 0 && <div className="ku-detail-empty">Belum ada dompet platform.</div>}
+          </div>
+        </details>
+
+        {/* Kartu 3: Dana Dalam Perjalanan */}
+        <details className="ku-stat amber ku-expandable">
+          <summary>
+            <small>Dana Dalam Perjalanan</small>
+            <strong>{rp(totalTransit)}</strong>
+            <span>{transit.length} dompet transit</span>
+            <span className="ku-chevron">▾</span>
+          </summary>
+          <div className="ku-detail">
+            {transit.map((a) => (
+              <div key={a.id} className="ku-detail-row">
+                <span>{a.name}</span>
+                <strong>{rp(Number(a.balance))}</strong>
+              </div>
+            ))}
+            {transit.length === 0 && <div className="ku-detail-empty">Tidak ada dana dalam perjalanan.</div>}
+          </div>
+        </details>
+
+        {/* Kartu 4: Total Kewajiban */}
         <details className="ku-stat red ku-expandable">
           <summary>
             <small>Total Kewajiban</small>
@@ -79,10 +133,17 @@ export default async function KeuanganPage() {
               <span>Utang Owner / Kredit</span>
               <strong>{rp(totalUtangOwner)}</strong>
             </div>
-            <div className="ku-detail-row">
+            {liabilities.map((a) => (
+              <div key={a.id} className="ku-detail-row ku-sub-row">
+                <span>↳ {a.name}</span>
+                <strong>{rp(Number(a.balance))}</strong>
+              </div>
+            ))}
+            <div className="ku-detail-row ku-divider">
               <span>Hutang Supplier</span>
               <strong>{rp(totalHutangSupplier)}</strong>
             </div>
+            {supplierDebtCount > 0 && <div className="ku-detail-row ku-sub-row"><span>↳ {supplierDebtCount} tagihan{overdueCount > 0 ? ` (${overdueCount} lewat tempo)` : ""}</span><strong></strong></div>}
           </div>
         </details>
       </div>
@@ -134,24 +195,33 @@ const CSS = `
   .ku-title{margin:0 0 4px;font-size:1.4rem}
   .ku-sub{margin:0 0 16px;color:#6b6478;font-size:.86rem}
   .ku-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
-  .ku-stat{background:#fff;border:1px solid #e2dcec;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+  .ku-stat{background:#fff;border:1px solid #e2dcec;border-radius:12px;padding:14px 16px;position:relative}
   .ku-stat small{font-size:.68rem;letter-spacing:.6px;text-transform:uppercase;color:#7a7488;font-weight:700}
-  .ku-stat strong{font-size:1.25rem}
+  .ku-stat strong{font-size:1.25rem;display:block;margin:2px 0}
   .ku-stat span{font-size:.74rem;color:#6b6478}
   .ku-stat.green strong{color:#2e7d32}
   .ku-stat.blue strong{color:#1565c0}
   .ku-stat.amber strong{color:#b45309}
   .ku-stat.red strong{color:#c62828}
   .ku-expandable{cursor:pointer;transition:box-shadow .2s}
-  .ku-expandable:hover{box-shadow:0 4px 12px rgba(198,40,40,.15)}
+  .ku-expandable:hover{box-shadow:0 4px 12px rgba(0,0,0,.08)}
   .ku-expandable summary{list-style:none;display:flex;flex-direction:column;gap:2px}
   .ku-expandable summary::-webkit-details-marker{display:none}
   .ku-chevron{position:absolute;right:16px;top:16px;font-size:1.2rem;color:#94a3b8;transition:transform .2s}
   .ku-expandable[open] .ku-chevron{transform:rotate(180deg)}
-  .ku-detail{margin-top:12px;padding-top:12px;border-top:1px solid #ffebee;display:flex;flex-direction:column;gap:8px}
+  .ku-detail{margin-top:12px;padding-top:12px;border-top:1px solid #e2dcec;display:flex;flex-direction:column;gap:8px}
   .ku-detail-row{display:flex;justify-content:space-between;align-items:center;font-size:.82rem}
   .ku-detail-row span{color:#6b6478}
-  .ku-detail-row strong{color:#c62828;font-size:.95rem}
+  .ku-detail-row small{font-size:.7rem;color:#94a3b8;font-weight:400}
+  .ku-detail-row strong{color:#241f31;font-size:.9rem}
+  .ku-stat.green .ku-detail-row strong{color:#2e7d32}
+  .ku-stat.blue .ku-detail-row strong{color:#1565c0}
+  .ku-stat.amber .ku-detail-row strong{color:#b45309}
+  .ku-stat.red .ku-detail-row strong{color:#c62828}
+  .ku-sub-row{padding-left:8px}
+  .ku-sub-row span{font-size:.75rem}
+  .ku-divider{border-top:1px dashed #e2dcec;padding-top:8px;margin-top:4px}
+  .ku-detail-empty{color:#94a3b8;font-size:.78rem;text-align:center;padding:4px 0}
   .ku-card{background:#fff;border:1px solid #e2dcec;border-top:3px solid #6a1b9a;border-radius:12px;overflow:hidden;margin-bottom:14px}
   .ku-h{margin:0;padding:12px 16px;font-size:1rem;color:#6a1b9a;background:linear-gradient(90deg,#f6f2fb,#fff);border-bottom:1px solid #e2dcec}
   .ku-scroll{overflow:auto;max-height:360px}

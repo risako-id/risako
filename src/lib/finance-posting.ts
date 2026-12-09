@@ -5,33 +5,33 @@ export const PLATFORM_LABELS: Record<string, string> = {
 };
 export const PLATFORMS = Object.entries(PLATFORM_LABELS).map(([key, label]) => ({ key, label }));
 
-async function findWallet(sb: SupabaseClient, storeId: string, kind: string, platformKey: string, shopId: string | null) {
-  let q = sb.from("cash_accounts").select("*").eq("store_id", storeId).eq("kind", kind).eq("platform", platformKey);
-  q = shopId ? q.eq("shop_id", shopId) : q.is("shop_id", null);
-  const { data } = await q.maybeSingle();
+async function findWallet(sb: SupabaseClient, storeId: string, kind: string, platformKey: string, shopId: string) {
+  const { data } = await sb.from("cash_accounts").select("*")
+    .eq("store_id", storeId).eq("kind", kind).eq("platform", platformKey).eq("shop_id", shopId)
+    .maybeSingle();
   return data as any;
 }
 
-export async function ensurePlatformWallet(sb: SupabaseClient, storeId: string, platformKey: string, shopId: string | null) {
+export async function ensurePlatformWallet(sb: SupabaseClient, storeId: string, platformKey: string, shopId: string) {
+  if (!shopId) throw new Error("ensurePlatformWallet: shopId wajib. Dompet platform hanya dibuat saat channel terhubung.");
   const existing = await findWallet(sb, storeId, "platform", platformKey, shopId);
   if (existing) return existing;
   const label = PLATFORM_LABELS[platformKey] || platformKey;
-  const suffix = shopId ? ` ••••${String(shopId).slice(-4)}` : "";
-  const base = shopId ? await findWallet(sb, storeId, "platform", platformKey, null) : null;
+  const suffix = ` ••••${String(shopId).slice(-4)}`;
   const { data, error } = await sb.from("cash_accounts").insert({
     store_id: storeId, name: `Saldo ${label}${suffix}`, type: "asset", kind: "platform",
     platform: platformKey, shop_id: shopId, balance: 0, is_active: true,
-    withdraw_target_id: base?.withdraw_target_id || null,
   }).select("*").single();
   if (error) throw new Error(error.message);
   return data as any;
 }
 
-export async function ensureTransitWallet(sb: SupabaseClient, storeId: string, platformKey: string, shopId: string | null) {
+export async function ensureTransitWallet(sb: SupabaseClient, storeId: string, platformKey: string, shopId: string) {
+  if (!shopId) throw new Error("ensureTransitWallet: shopId wajib.");
   const existing = await findWallet(sb, storeId, "transit", platformKey, shopId);
   if (existing) return existing;
   const label = PLATFORM_LABELS[platformKey] || platformKey;
-  const suffix = shopId ? ` ••••${String(shopId).slice(-4)}` : "";
+  const suffix = ` ••••${String(shopId).slice(-4)}`;
   const { data, error } = await sb.from("cash_accounts").insert({
     store_id: storeId, name: `Dana Dalam Perjalanan ${label}${suffix}`, type: "asset", kind: "transit",
     platform: platformKey, shop_id: shopId, balance: 0, is_active: true,
@@ -85,7 +85,8 @@ export async function processPendingLedger(sb: SupabaseClient, storeId: string) 
     .eq("store_id", storeId).eq("status", "SETTLED").eq("ledger_posted", false);
   for (const s of pendSet || []) {
     const key = platKey.get(s.platform_id) || "tiktok";
-    const wallet = await ensurePlatformWallet(sb, storeId, key, s.shop_id || null);
+    if (!s.shop_id) { waiting++; continue; }
+    const wallet = await ensurePlatformWallet(sb, storeId, key, s.shop_id);
     await postSettlementLedger(sb, { storeId, settlementId: s.id, walletId: wallet.id, net: Number(s.net_amount), description: `Settlement ${key} (net) — sinkron ulang` });
     posted++;
   }
@@ -94,8 +95,9 @@ export async function processPendingLedger(sb: SupabaseClient, storeId: string) 
     .select("id, amount, shop_id, status, ledger_stage")
     .eq("store_id", storeId).neq("ledger_stage", "completed");
   for (const w of pendWd || []) {
-    const wallet = await ensurePlatformWallet(sb, storeId, "tiktok", w.shop_id || null);
-    const transit = await ensureTransitWallet(sb, storeId, "tiktok", w.shop_id || null);
+    if (!w.shop_id) { waiting++; continue; }
+    const wallet = await ensurePlatformWallet(sb, storeId, "tiktok", w.shop_id);
+    const transit = await ensureTransitWallet(sb, storeId, "tiktok", w.shop_id);
     const target = wallet.withdraw_target_id;
     if (w.status === "PENDING" && w.ledger_stage === "none") {
       await postWithdrawalPending(sb, { storeId, withdrawalId: w.id, walletId: wallet.id, transitId: transit.id, amount: Number(w.amount), description: "Withdraw diajukan — dana dalam perjalanan" });

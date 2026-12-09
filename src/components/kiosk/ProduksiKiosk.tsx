@@ -216,7 +216,11 @@ export default function ProduksiKiosk() {
             )}
             {history.map((h) => {
               const workers = (h as any).workers || [];
-              const workerNames = workers.map((w: any) => w.employees?.name).filter(Boolean).join(", ");
+              let workerNames = workers.map((w: any) => w.employees?.name).filter(Boolean).join(", ");
+              // Fallback: kalau workers kosong (order lama), gunakan submitter sebagai pekerja tunggal
+              if (!workerNames && h.employees?.name) {
+                workerNames = h.employees.name;
+              }
               return (
                 <div key={h.id} className="pr-hist">
                   <div className="pr-hist-main">

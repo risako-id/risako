@@ -2,9 +2,6 @@ import { supabaseServer } from "@/lib/supabase-server";
 
 export type ProductionWorker = { id: string; name: string };
 
-// Pekerja aktif = absen HARI INI yang rentang shift-nya memuat waktu `at`.
-// Shift = [clock_in, clock_out]; clock_out null = shift masih berjalan.
-// Hanya base_role 'produksi'; owner tidak pernah jadi pekerja.
 export async function activeProductionWorkers(
   storeId: string,
   at: Date = new Date()
@@ -32,7 +29,6 @@ export async function activeProductionWorkers(
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Backup owner: pilih manual, wajib divisi produksi & milik toko aktif.
 export async function validateManualWorkers(
   storeId: string,
   ids: string[]
@@ -75,22 +71,25 @@ export async function setProductionWorkers(
 }
 
 export async function getProductionWorkers(productionOrderId: string): Promise<ProductionWorker[]> {
-  const { data } = await supabaseServer
+  const { data, error } = await supabaseServer
     .from("production_workers")
     .select("employee_id, employees(name)")
     .eq("production_order_id", productionOrderId);
+  if (error) return []; // graceful: kalau tabel belum ada / error, return kosong
   return (data || [])
     .map((r: any) => ({ id: r.employee_id, name: r.employees?.name || "?" }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// GRACEFUL: kalau tabel belum ada / query gagal, return map kosong (bukan throw)
 export async function workersMapForOrders(orderIds: string[]): Promise<Record<string, string[]>> {
   const map: Record<string, string[]> = {};
   if (orderIds.length === 0) return map;
-  const { data } = await supabaseServer
+  const { data, error } = await supabaseServer
     .from("production_workers")
     .select("production_order_id, employees(name)")
     .in("production_order_id", orderIds);
+  if (error) return map; // <-- ini yang bikin halaman tidak crash
   for (const r of data || []) {
     const name = (r as any).employees?.name || "?";
     (map[r.production_order_id] ||= []).push(name);

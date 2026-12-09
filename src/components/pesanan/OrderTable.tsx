@@ -1,13 +1,23 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 
 interface OrderTableProps {
   orders: any[];
 }
 
 export default function OrderTable({ orders }: OrderTableProps) {
+  const [searchQuery, setSearchQuery] = useState('');
   const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
+
+  // ✅ Filter client-side untuk search ID
+  const filteredOrders = useMemo(() => {
+    if (!searchQuery.trim()) return orders;
+    const lowerQuery = searchQuery.toLowerCase();
+    return orders.filter((order) =>
+      order.external_order_id?.toLowerCase().includes(lowerQuery)
+    );
+  }, [orders, searchQuery]);
 
   const formatDate = (dateString: string) => {
     if (!dateString) return '-';
@@ -63,15 +73,38 @@ export default function OrderTable({ orders }: OrderTableProps) {
 
   return (
     <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid #e0e0e0', borderRadius: '12px', background: 'white' }}>
+      {/* ✅ Header Tabel dengan Search Bar */}
       <div style={{
         padding: '16px 20px', borderBottom: '1px solid #e0e0e0',
-        background: '#fafafa', display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+        background: '#fafafa', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px'
       }}>
         <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: '600', color: '#333' }}>
-          Daftar Pesanan ({orders.length})
+          Daftar Pesanan ({filteredOrders.length})
         </h3>
+        
+        <div style={{ position: 'relative' }}>
+          <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#888' }}>🔍</span>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari ID Pesanan..."
+            style={{
+              padding: '8px 12px 8px 36px',
+              border: '1px solid #ddd',
+              borderRadius: '8px',
+              fontSize: '0.9rem',
+              width: '250px',
+              outline: 'none',
+              transition: 'border-color 0.2s'
+            }}
+            onFocus={(e) => e.target.style.borderColor = '#1565c0'}
+            onBlur={(e) => e.target.style.borderColor = '#ddd'}
+          />
+        </div>
       </div>
 
+      {/* Desktop Table */}
       <div style={{ overflowX: 'auto' }} className="desktop-table-container">
         <table className="desktop-table" style={{
           width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem', display: 'none'
@@ -88,13 +121,13 @@ export default function OrderTable({ orders }: OrderTableProps) {
             </tr>
           </thead>
           <tbody>
-            {orders.length === 0 ? (
+            {filteredOrders.length === 0 ? (
               <tr>
                 <td colSpan={7} style={{ padding: '40px', textAlign: 'center', color: '#888' }}>
-                  Tidak ada pesanan yang cocok dengan filter.
+                  {searchQuery ? 'Tidak ada pesanan yang cocok dengan pencarian.' : 'Tidak ada pesanan.'}
                 </td>
               </tr>
-            ) : orders.map((order: any) => {
+            ) : filteredOrders.map((order: any) => {
               const platformName = (order.platforms as any)?.name || 'Channel';
               const shopSuffix = order.shop_id ? String(order.shop_id).slice(-4) : '????';
               const channelLabel = `${platformName} ••••${shopSuffix}`;
@@ -136,14 +169,14 @@ export default function OrderTable({ orders }: OrderTableProps) {
         </table>
       </div>
 
+      {/* Mobile Card List */}
       <div className="mobile-cards" style={{ padding: '16px', display: 'none' }}>
-        {orders.length === 0 ? (
+        {filteredOrders.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>
             <div style={{ fontSize: '3rem', marginBottom: '12px' }}>📭</div>
             <p style={{ fontSize: '1rem', margin: 0 }}>Tidak ada pesanan</p>
-            <p style={{ fontSize: '0.85rem', margin: '8px 0 0 0', color: '#aaa' }}>Coba ubah filter di atas</p>
           </div>
-        ) : orders.map((order: any) => {
+        ) : filteredOrders.map((order: any) => {
           const platformName = (order.platforms as any)?.name || 'Channel';
           const shopSuffix = order.shop_id ? String(order.shop_id).slice(-4) : '????';
           const channelLabel = `${platformName} ••••${shopSuffix}`;

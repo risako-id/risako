@@ -53,35 +53,42 @@ export async function validateManualWorkers(
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// GRACEFUL: kalau tabel belum ada, return kosong (bukan throw)
 export async function setProductionWorkers(
   storeId: string,
   productionOrderId: string,
   workerIds: string[]
 ) {
-  await supabaseServer.from("production_workers").delete().eq("production_order_id", productionOrderId);
+  const { error } = await supabaseServer.from("production_workers").delete().eq("production_order_id", productionOrderId);
+  if (error) {
+    // Kalau tabel belum ada, abaikan error
+    if (error.code !== "42P01") throw new Error(error.message);
+    return;
+  }
   if (workerIds.length === 0) return;
-  const { error } = await supabaseServer.from("production_workers").insert(
+  const { error: insertError } = await supabaseServer.from("production_workers").insert(
     workerIds.map((id) => ({
       store_id: storeId,
       production_order_id: productionOrderId,
       employee_id: id,
     }))
   );
-  if (error) throw new Error(error.message);
+  if (insertError && insertError.code !== "42P01") throw new Error(insertError.message);
 }
 
+// GRACEFUL: kalau tabel belum ada, return kosong
 export async function getProductionWorkers(productionOrderId: string): Promise<ProductionWorker[]> {
   const { data, error } = await supabaseServer
     .from("production_workers")
     .select("employee_id, employees(name)")
     .eq("production_order_id", productionOrderId);
-  if (error) return []; // graceful: kalau tabel belum ada / error, return kosong
+  if (error) return [];
   return (data || [])
     .map((r: any) => ({ id: r.employee_id, name: r.employees?.name || "?" }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// GRACEFUL: kalau tabel belum ada / query gagal, return map kosong (bukan throw)
+// GRACEFUL: kalau tabel belum ada, return map kosong
 export async function workersMapForOrders(orderIds: string[]): Promise<Record<string, string[]>> {
   const map: Record<string, string[]> = {};
   if (orderIds.length === 0) return map;
@@ -89,7 +96,7 @@ export async function workersMapForOrders(orderIds: string[]): Promise<Record<st
     .from("production_workers")
     .select("production_order_id, employees(name)")
     .in("production_order_id", orderIds);
-  if (error) return map; // <-- ini yang bikin halaman tidak crash
+  if (error) return map;
   for (const r of data || []) {
     const name = (r as any).employees?.name || "?";
     (map[r.production_order_id] ||= []).push(name);

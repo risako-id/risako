@@ -32,7 +32,6 @@ export default function ProduksiKiosk() {
   const [skus, setSkus] = useState<any[]>([]);
   const [raws, setRaws] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
-  const [historyError, setHistoryError] = useState("");
   const [skuId, setSkuId] = useState("");
   const [qty, setQty] = useState("");
   const [note, setNote] = useState("");
@@ -52,9 +51,7 @@ export default function ProduksiKiosk() {
       setPesan(res.message); return;
     }
     setWho({ name: res.name ?? "", label: res.label ?? "" });
-    setSkus(res.skus ?? []); setRaws(res.raws ?? []);
-    setHistory(res.history ?? []);
-    setHistoryError("");
+    setSkus(res.skus ?? []); setRaws(res.raws ?? []); setHistory(res.history ?? []);
     setPesan("");
   }
 
@@ -208,8 +205,7 @@ export default function ProduksiKiosk() {
         <div className="pr-card pr-wide">
           <h2 className="pr-h blue">📋 Riwayat Produksi</h2>
           <div className="pr-scroll">
-            {historyError && <p className="pr-err" style={{ margin: "0 16px 16px" }}>{historyError}</p>}
-            {history.length === 0 && !historyError && (
+            {history.length === 0 && (
               <div className="pr-empty-state">
                 <div style={{ fontSize: "2.5rem", marginBottom: 8 }}>📭</div>
                 <p style={{ margin: 0, fontWeight: 600 }}>Belum ada riwayat produksi.</p>
@@ -223,14 +219,18 @@ export default function ProduksiKiosk() {
               const workerNames = workers.map((w: any) => w.employees?.name).filter(Boolean).join(", ");
               return (
                 <div key={h.id} className="pr-hist">
-                  <span className="pr-hist-main">
+                  <div className="pr-hist-main">
                     <strong>{h.products?.name || "Produk tidak diketahui"}</strong>
                     <small>
-                      {tglID(h.created_at)} · Submitter: {h.employees?.name || "-"}
-                      {workerNames ? ` · Pekerja: ${workerNames}` : ""}
+                      {tglID(h.created_at)} · Oleh {h.employees?.name || "-"}
                       {h.validator?.name ? ` · QC: ${h.validator.name}` : ""}
                     </small>
-                  </span>
+                    {workerNames && (
+                      <small style={{ color: "#6a1b9a", fontWeight: 600, marginTop: 2, display: "block" }}>
+                        👷 {workerNames}
+                      </small>
+                    )}
+                  </div>
                   <span className="pr-qty">{h.qty_produced} pcs</span>
                   <span className={`pr-badge ${h.status === "pending" ? "wait" : "done"}`}>
                     {h.status === "pending" ? "⏳ QC" : "✅ Valid"}

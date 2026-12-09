@@ -2,6 +2,7 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
+import { activeProductionWorkers, setProductionWorkers } from "@/lib/produksi";
 
 const FACE_THRESHOLD = 0.6;
 const SESSION_MINUTES = 5;
@@ -16,6 +17,7 @@ type ActionResult = {
   skus?: any[];
   raws?: any[];
   history?: any[];
+  workers?: { id: string; name: string }[];
 };
 
 function dist(a: number[], b: number[]) {
@@ -119,14 +121,17 @@ async function requireSession(token: string) {
   }
   const expires = new Date(Date.now() + SESSION_MINUTES * 60000).toISOString();
   await supabaseServer.from("kiosk_sessions").update({ expires_at: expires }).eq("id", ses.id);
-  return { sessionId: ses.id, storeId, employeeId: ses.employee_id, name: emp?.name as string, label: (div?.label || "Produksi") as string };
+  return {
+    sessionId: ses.id, storeId, employeeId: ses.employee_id,
+    name: emp?.name as string, label: (div?.label || "Produksi") as string,
+  };
 }
 
 export async function getMenuProduksi(token: string): Promise<ActionResult> {
   const s = await requireSession(token);
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
 
-  const [{ data: skus }, { data: raws }, { data: history }] = await Promise.all([
+  const [{ data: skus }, { data: raws }, { data: history }, workers] = await Promise.all([
     supabaseServer.from("skus")
       .select("id, sku_code, products!skus_product_id_fkey(name)")
       .eq("store_id", s.storeId)
@@ -137,12 +142,13 @@ export async function getMenuProduksi(token: string): Promise<ActionResult> {
       .eq("store_id", s.storeId)
       .order("name"),
 
-    // [FIX] FK eksplisit + alias validator untuk nama yang memvalidasi
     supabaseServer.from("production_orders")
-      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name), validator:employees!production_orders_validated_by_fkey(name)")
+      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name), validator:employees!production_orders_validated_by_fkey(name), workers:production_workers(employee_id, employees(name))")
       .eq("store_id", s.storeId)
       .order("created_at", { ascending: false })
       .limit(10),
+
+    activeProductionWorkers(s.storeId),
   ]);
 
   return {
@@ -153,6 +159,7 @@ export async function getMenuProduksi(token: string): Promise<ActionResult> {
     skus: skus || [],
     raws: raws || [],
     history: history || [],
+    workers,
   };
 }
 
@@ -161,22 +168,37 @@ export async function laporProduksiKiosk(token: string, skuId: string, qty: numb
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
   if (!skuId) return { ok: false, message: "Pilih produk." };
   if (!qty || qty <= 0) return { ok: false, message: "Jumlah harus lebih dari 0." };
+
   const { data: sku } = await supabaseServer
     .from("skus").select("id, product_id").eq("id", skuId).eq("store_id", s.storeId).single();
   if (!sku) return { ok: false, message: "Produk tidak ditemukan di toko aktif." };
-  const { error } = await supabaseServer.from("production_orders").insert({
+
+  // Pekerja = shift yang memuat waktu lapor, bukan sekadar submitter.
+  const workers = await activeProductionWorkers(s.storeId, new Date());
+  if (workers.length === 0) {
+    return {
+      ok: false,
+      message: "Tidak ada staf produksi yang sedang dalam shift. Minta owner mencatat lewat form ERP sebagai backup.",
+    };
+  }
+
+  const workerNames = workers.map((w) => w.name).join(", ");
+  const { data: order, error } = await supabaseServer.from("production_orders").insert({
     store_id: s.storeId,
     product_id: sku.product_id,
-    employee_id: s.employeeId,
+    employee_id: s.employeeId, // submitter = jejak audit
     qty_produced: qty,
-    note: note || "Produksi Kiosk",
+    note: `${note || "Produksi Kiosk"} | Pekerja shift: ${workerNames}`,
     status: "pending",
-  });
+  }).select("id").single();
   if (error) return { ok: false, message: error.message };
+
+  await setProductionWorkers(s.storeId, order.id, workers.map((w) => w.id));
+
   revalidatePath("/kiosk/produksi");
   revalidatePath("/produksi");
   revalidatePath("/validasi");
-  return { ok: true, message: "" };
+  return { ok: true, message: `Tercatat untuk ${workers.length} pekerja: ${workerNames}` };
 }
 
 export async function selesaiSesi(token: string): Promise<ActionResult> {

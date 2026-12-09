@@ -1,7 +1,13 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
-import { getActiveStoreId } from "@/lib/auth/role";
+import { getActiveStoreId, getCurrentEmployee } from "@/lib/auth/role";
+import { assertSpendable } from "@/lib/accounts";
+
+async function actorName() {
+  const emp = await getCurrentEmployee();
+  return emp?.name ?? null;
+}
 
 async function assertSupplierOwned(supplierId: string, storeId: string) {
   const { data } = await supabaseServer
@@ -24,13 +30,6 @@ async function assertPackagingOwned(pkgId: string, storeId: string) {
   if (!data) throw new Error("Kemasan tidak ditemukan di toko aktif.");
 }
 
-async function assertCashAccountOwned(accountId: string, storeId: string) {
-  const { data } = await supabaseServer
-    .from("cash_accounts").select("id")
-    .eq("id", accountId).eq("store_id", storeId).maybeSingle();
-  if (!data) throw new Error("Dompet tidak ditemukan di toko aktif.");
-}
-
 export async function catatPembelian(fd: FormData) {
   const item_type = String(fd.get("item_type"));
   const item_id = String(fd.get("item_id"));
@@ -46,8 +45,8 @@ export async function catatPembelian(fd: FormData) {
   if (payment_mode === "tempo" && !due_date) throw new Error("Jatuh tempo wajib diisi untuk pembelian tempo.");
 
   const storeId = await getActiveStoreId();
+  const actor = await actorName();
 
-  // Validasi kepemilikan
   await assertSupplierOwned(supplier_id, storeId);
   if (item_type === "raw_material") {
     await assertRawMaterialOwned(item_id, storeId);
@@ -55,18 +54,20 @@ export async function catatPembelian(fd: FormData) {
     await assertPackagingOwned(item_id, storeId);
   }
 
-  // Cek tipe dompet (hanya jika lunas)
+  // Cek dompet pembayaran: boleh kas/bank atau utang/kredit, TIDAK boleh platform/transit
   let isKredit = false;
   if (payment_mode === "lunas" && payment_method && payment_method !== "tempo") {
-    await assertCashAccountOwned(payment_method, storeId);
-    const { data: account } = await supabaseServer.from("cash_accounts").select("type").eq("id", payment_method).single();
-    isKredit = account?.type === "liability";
+    const { data: account } = await supabaseServer
+      .from("cash_accounts")
+      .select("id, name, type, kind, is_active")
+      .eq("id", payment_method).eq("store_id", storeId).maybeSingle();
+    if (!account) throw new Error("Dompet tidak ditemukan di toko aktif.");
+    assertSpendable(account, "Sumber pembayaran");
+    isKredit = account.type === "liability";
   }
 
-  // Status pembayaran
   const payment_status = payment_mode === "tempo" ? "unpaid" : "paid";
 
-  // 1. Insert pembelian
   const { data: purchase, error: errPurchase } = await supabaseServer
     .from("purchases")
     .insert({
@@ -76,19 +77,22 @@ export async function catatPembelian(fd: FormData) {
     .select("id").single();
   if (errPurchase) throw new Error(errPurchase.message);
 
-  // 2. Update stok
   const unit_cost = total_price / qty;
   if (item_type === "raw_material") {
-    await supabaseServer.from("raw_material_movements").insert({ raw_material_id: item_id, movement_type: "in", qty_change: qty, note: "Pembelian" });
+    await supabaseServer.from("raw_material_movements").insert({
+      raw_material_id: item_id, movement_type: "in", qty_change: qty,
+      note: "Pembelian", actor_name: actor,
+    });
     await supabaseServer.from("raw_materials").update({ avg_cost: unit_cost }).eq("id", item_id);
   } else {
-    await supabaseServer.from("packaging_movements").insert({ packaging_material_id: item_id, movement_type: "in", qty_change: qty, note: "Pembelian" });
+    await supabaseServer.from("packaging_movements").insert({
+      packaging_material_id: item_id, movement_type: "in", qty_change: qty,
+      note: "Pembelian", actor_name: actor,
+    });
     await supabaseServer.from("packaging_materials").update({ avg_cost: unit_cost }).eq("id", item_id);
   }
 
-  // 3. Catat uang / hutang
   if (payment_mode === "tempo") {
-    // MODE TEMPO: Catat hutang ke supplier
     await supabaseServer.from("supplier_debts").insert({
       store_id: storeId,
       purchase_id: purchase.id,
@@ -100,7 +104,6 @@ export async function catatPembelian(fd: FormData) {
       status: "unpaid"
     });
   } else if (isKredit) {
-    // MODE LUNAS VIA KREDIT (Owner Loan)
     await supabaseServer.from("cash_transactions").insert({
       store_id: storeId,
       cash_account_id: payment_method,
@@ -110,7 +113,6 @@ export async function catatPembelian(fd: FormData) {
       description: `Beli ${note || "barang"} via Kredit`
     });
   } else {
-    // MODE LUNAS VIA KAS/BANK
     await supabaseServer.from("cash_transactions").insert({
       store_id: storeId,
       cash_account_id: payment_method,

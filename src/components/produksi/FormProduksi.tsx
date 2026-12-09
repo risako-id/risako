@@ -13,7 +13,7 @@ export default function FormProduksi({
   karyawan,
   currentEmployee,
 }: {
-  action: (fd: FormData) => Promise<void> | void;
+  action: (fd: FormData) => Promise<void>;
   skus: Sku[];
   karyawan: Karyawan[];
   currentEmployee: Emp;
@@ -33,13 +33,20 @@ export default function FormProduksi({
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setErr(""); setOk("");
+    setErr("");
+    setOk("");
+
     const form = e.currentTarget;
     const fd = new FormData(form);
+
     if (isOwner) {
-      if (checked.length === 0) { setErr("Pilih minimal satu pekerja produksi."); return; }
+      if (checked.length === 0) {
+        setErr("Pilih minimal satu pekerja produksi.");
+        return;
+      }
       checked.forEach((id) => fd.append("worker_ids", id));
     }
+
     setBusy(true);
     try {
       await action(fd);
@@ -52,7 +59,7 @@ export default function FormProduksi({
       form.reset();
       router.refresh();
     } catch (e: any) {
-      setErr(e?.message || "Gagal mencatat produksi.");
+      setErr(e?.message || "Gagal mencatat produksi. Coba lagi.");
     } finally {
       setBusy(false);
     }

@@ -28,10 +28,13 @@ export async function ambilRiwayatStok(
       if (!own) return { error: "Produk tidak ditemukan di toko aktif." };
 
       const base = "id, movement_type, qty_change, note, created_at, actor_name";
-      let { data, error } = await supabaseServer
+      let data: any[] | null = null;
+      let error: any = null;
+
+      ({ data, error } = await supabaseServer
         .from("stock_movements")
         .select(`${base}, order_items ( orders ( external_order_id ) )`)
-        .eq("sku_id", id).order("created_at", { ascending: false }).limit(200);
+        .eq("sku_id", id).order("created_at", { ascending: false }).limit(200));
 
       if (error) {
         ({ data, error } = await supabaseServer
@@ -74,10 +77,13 @@ export async function ambilRiwayatStok(
     if (!own) return { error: "Kemasan tidak ditemukan di toko aktif." };
 
     const base = "id, movement_type, qty_change, note, created_at, actor_name";
-    let { data, error } = await supabaseServer
+    let data: any[] | null = null;
+    let error: any = null;
+
+    ({ data, error } = await supabaseServer
       .from("packaging_movements")
       .select(`${base}, orders ( external_order_id )`)
-      .eq("packaging_material_id", id).order("created_at", { ascending: false }).limit(200);
+      .eq("packaging_material_id", id).order("created_at", { ascending: false }).limit(200));
 
     if (error) {
       ({ data, error } = await supabaseServer

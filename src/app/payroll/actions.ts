@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId, getCurrentRole } from "@/lib/auth/role";
+import { assertSpendable } from "@/lib/accounts";
 import { computePayroll } from "@/lib/payroll";
 
 export async function bayarGaji(employeeId: string, walletId: string, endDate: string, note: string) {
@@ -14,9 +15,14 @@ export async function bayarGaji(employeeId: string, walletId: string, endDate: s
   if (!row || row.amount <= 0) return { ok: false, message: "Tidak ada upah terhutang untuk karyawan ini." };
 
   const { data: account } = await supabaseServer
-    .from("cash_accounts").select("id, name, type")
+    .from("cash_accounts").select("id, name, type, kind, is_active")
     .eq("id", walletId).eq("store_id", storeId).maybeSingle();
   if (!account) return { ok: false, message: "Sumber dana tidak ditemukan di toko aktif." };
+  try {
+    assertSpendable(account, "Sumber pembayaran gaji");
+  } catch (e: any) {
+    return { ok: false, message: e.message };
+  }
 
   const { data: pay, error } = await supabaseServer.from("payroll_payments").insert({
     store_id: storeId, employee_id: employeeId, wallet_id: walletId, wallet_name: account.name,

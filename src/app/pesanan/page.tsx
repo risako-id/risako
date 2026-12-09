@@ -43,6 +43,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const endDate = (resolvedSearchParams.endDate as string) || "";
   const searchId = (resolvedSearchParams.searchId as string) || "";
   const channelFilter = (resolvedSearchParams.channel as string) || "";
+  const excludeOffline = (resolvedSearchParams.excludeOffline as string) === "true"; // ✅ TAMBAH INI
 
   let orders: any[] = [];
   let settlements: any[] = [];
@@ -70,9 +71,15 @@ export default async function PesananPage({ searchParams }: PageProps) {
     let query = supabaseServer
       .from("orders")
       .select(
-        `id, external_order_id, status, created_at, total_amount, store_id, shop_id, platforms (name), stores (name), order_items (quantity, skus (sku_code, products(name)))`
+        `id, external_order_id, status, created_at, total_amount, store_id, shop_id, platform_id, platforms (name), stores (name), order_items (quantity, skus (sku_code, products(name)))`
       )
-      .in("status", allowedStatuses);
+      .in("status", allowedStatuses)
+      .eq("store_id", storeId); // ✅ TAMBAH filter store_id
+
+    // ✅ TAMBAH: Filter exclude offline
+    if (excludeOffline) {
+      query = query.not("platform_id", "is", null); // Hanya pesanan dengan platform_id
+    }
 
     if (statusFilter) query = query.eq("status", statusFilter);
     if (startDate) query = query.gte("created_at", `${startDate}T00:00:00Z`);
@@ -154,7 +161,8 @@ export default async function PesananPage({ searchParams }: PageProps) {
             endDate={endDate}
             statusFilter={statusFilter}
             channelFilter={channelFilter}
-            channelOptions={(await supabaseServer.from("tiktok_tokens").select("shop_id")).data?.map((t: any) => ({ shop_id: t.shop_id, label: `TikTok ••••${String(t.shop_id).slice(-4)}` })) || []}
+            excludeOffline={excludeOffline} // ✅ TAMBAH INI
+            channelOptions={channelOptions}
           />
           <OrderTable orders={orders} />
         </>

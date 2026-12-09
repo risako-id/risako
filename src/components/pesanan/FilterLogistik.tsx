@@ -1,12 +1,10 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 
 interface ChannelOption {
   shop_id: string;
   label: string;
-  platform?: string;
 }
 
 interface FilterLogistikProps {
@@ -15,8 +13,8 @@ interface FilterLogistikProps {
   endDate: string;
   statusFilter: string;
   channelFilter: string;
+  excludeOffline?: boolean; // Tambahkan ini
   channelOptions: ChannelOption[];
-  activeTab: string;
 }
 
 export default function FilterLogistik({
@@ -25,41 +23,40 @@ export default function FilterLogistik({
   endDate,
   statusFilter,
   channelFilter,
+  excludeOffline = true,
   channelOptions,
-  activeTab,
 }: FilterLogistikProps) {
   const router = useRouter();
-  const [isExpanded, setIsExpanded] = useState(true);
 
   const handleFilter = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     const params = new URLSearchParams();
     
-    params.set('tab', activeTab);
+    params.set('tab', 'logistik');
     
-    const searchIdValue = formData.get('searchId') as string;
-    const startDateValue = formData.get('startDate') as string;
-    const endDateValue = formData.get('endDate') as string;
-    const statusValue = formData.get('status') as string;
-    const channelValue = formData.get('channel') as string;
-    const excludeOffline = formData.get('excludeOffline') === 'on';
+    const searchIdVal = formData.get('searchId') as string;
+    const startDateVal = formData.get('startDate') as string;
+    const endDateVal = formData.get('endDate') as string;
+    const statusVal = formData.get('status') as string;
+    const channelVal = formData.get('channel') as string;
+    const excludeOfflineVal = formData.get('excludeOffline') === 'on';
 
-    if (searchIdValue) params.set('searchId', searchIdValue);
-    if (startDateValue) params.set('startDate', startDateValue);
-    if (endDateValue) params.set('endDate', endDateValue);
-    if (statusValue) params.set('status', statusValue);
-    if (channelValue) params.set('channel', channelValue);
-    if (excludeOffline) params.set('excludeOffline', 'true');
+    if (searchIdVal) params.set('searchId', searchIdVal);
+    if (startDateVal) params.set('startDate', startDateVal);
+    if (endDateVal) params.set('endDate', endDateVal);
+    if (statusVal) params.set('status', statusVal);
+    if (channelVal) params.set('channel', channelVal);
+    if (excludeOfflineVal) params.set('excludeOffline', 'true');
     
     router.push(`/pesanan?${params.toString()}`);
   };
 
   const handleReset = () => {
-    router.push(`/pesanan?tab=${activeTab}`);
+    router.push('/pesanan?tab=logistik');
   };
 
-  const hasActiveFilters = searchId || startDate || endDate || statusFilter || channelFilter;
+  const hasActiveFilters = searchId || startDate || endDate || statusFilter || channelFilter || excludeOffline;
 
   return (
     <div style={{
@@ -67,170 +64,66 @@ export default function FilterLogistik({
       borderRadius: '12px',
       border: '1px solid #e0e0e0',
       marginBottom: '20px',
-      overflow: 'hidden'
+      overflow: 'hidden',
+      boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
     }}>
-      {/* Header */}
-      <div
-        onClick={() => setIsExpanded(!isExpanded)}
-        style={{
+      {/* Header Collapsible */}
+      <details open style={{ border: 'none' }}>
+        <summary style={{
           padding: '16px 20px',
           background: '#fafafa',
-          borderBottom: isExpanded ? '1px solid #e0e0e0' : 'none',
           cursor: 'pointer',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          transition: 'background 0.2s'
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.background = '#f5f5f5'}
-        onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span style={{ fontSize: '1.1rem' }}>🔍</span>
-          <div>
-            <div style={{ fontWeight: '600', color: '#333', fontSize: '0.95rem' }}>
-              Filter Pesanan
-            </div>
-            {hasActiveFilters && (
-              <div style={{ fontSize: '0.75rem', color: '#1565c0', marginTop: '2px' }}>
-                Filter aktif
-              </div>
-            )}
-          </div>
-        </div>
-        <span style={{
-          fontSize: '0.85rem',
-          color: '#666',
-          transition: 'transform 0.3s',
-          transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)'
+          listStyle: 'none',
+          borderBottom: '1px solid #e0e0e0',
+          userSelect: 'none'
         }}>
-          ▼
-        </span>
-      </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <span style={{ fontSize: '1.2rem' }}>🔍</span>
+            <div>
+              <div style={{ fontWeight: '600', color: '#333', fontSize: '0.95rem' }}>
+                Filter Pesanan
+              </div>
+              {hasActiveFilters && (
+                <div style={{ fontSize: '0.75rem', color: '#1565c0', marginTop: '2px' }}>
+                  Filter sedang aktif
+                </div>
+              )}
+            </div>
+          </div>
+          <span style={{ fontSize: '0.85rem', color: '#666' }}>▼</span>
+        </summary>
 
-      {/* Filter Body */}
-      {isExpanded && (
+        {/* Form Body */}
         <form onSubmit={handleFilter} style={{ padding: '20px' }}>
-          <div style={{
+          <div className="filter-grid" style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
             gap: '16px',
             marginBottom: '16px'
           }}>
-            {/* Search ID */}
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                marginBottom: '6px',
-                color: '#555',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px'
-              }}>
-                ID Pesanan
-              </label>
+              <label style={labelStyle}>ID Pesanan</label>
               <input
                 name="searchId"
                 defaultValue={searchId}
                 placeholder="Contoh: POS-1796..."
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid #ddd',
-                  borderRadius: '8px',
-                  fontSize: '0.9rem',
-                  transition: 'border-color 0.2s',
-                  boxSizing: 'border-box'
-                }}
-                onFocus={(e) => e.target.style.borderColor = '#1565c0'}
-                onBlur={(e) => e.target.style.borderColor = '#ddd'}
+                style={inputStyle}
               />
             </div>
-
-            {/* Start Date */}
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                marginBottom: '6px',
-                color: '#555',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px'
-              }}>
-                Dari Tanggal
-              </label>
-              <input
-                name="startDate"
-                type="date"
-                defaultValue={startDate}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid #ddd',
-                  borderRadius: '8px',
-                  fontSize: '0.9rem',
-                  boxSizing: 'border-box'
-                }}
-              />
+              <label style={labelStyle}>Dari Tanggal</label>
+              <input name="startDate" type="date" defaultValue={startDate} style={inputStyle} />
             </div>
-
-            {/* End Date */}
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                marginBottom: '6px',
-                color: '#555',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px'
-              }}>
-                Sampai Tanggal
-              </label>
-              <input
-                name="endDate"
-                type="date"
-                defaultValue={endDate}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid #ddd',
-                  borderRadius: '8px',
-                  fontSize: '0.9rem',
-                  boxSizing: 'border-box'
-                }}
-              />
+              <label style={labelStyle}>Sampai Tanggal</label>
+              <input name="endDate" type="date" defaultValue={endDate} style={inputStyle} />
             </div>
-
-            {/* Status */}
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                marginBottom: '6px',
-                color: '#555',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px'
-              }}>
-                Status
-              </label>
-              <select
-                name="status"
-                defaultValue={statusFilter}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid #ddd',
-                  borderRadius: '8px',
-                  fontSize: '0.9rem',
-                  background: 'white',
-                  cursor: 'pointer',
-                  boxSizing: 'border-box'
-                }}
-              >
+              <label style={labelStyle}>Status</label>
+              <select name="status" defaultValue={statusFilter} style={inputStyle}>
                 <option value="">Semua Status</option>
                 <option value="AWAITING_COLLECTION">Awaiting Collection</option>
                 <option value="IN_TRANSIT">In Transit</option>
@@ -240,44 +133,15 @@ export default function FilterLogistik({
                 <option value="CANCELLED">Cancelled</option>
               </select>
             </div>
-
-            {/* Channel */}
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                marginBottom: '6px',
-                color: '#555',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px'
-              }}>
-                Channel / Platform
-              </label>
-              <select
-                name="channel"
-                defaultValue={channelFilter}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid #ddd',
-                  borderRadius: '8px',
-                  fontSize: '0.9rem',
-                  background: 'white',
-                  cursor: 'pointer',
-                  boxSizing: 'border-box'
-                }}
-              >
+              <label style={labelStyle}>Channel / Platform</label>
+              <select name="channel" defaultValue={channelFilter} style={inputStyle}>
                 <option value="">Semua Channel</option>
                 {channelOptions.map(c => (
-                  <option key={c.shop_id} value={c.shop_id}>
-                    {c.label}
-                  </option>
+                  <option key={c.shop_id} value={c.shop_id}>{c.label}</option>
                 ))}
               </select>
             </div>
-
-            {/* Exclude Offline */}
             <div style={{ display: 'flex', alignItems: 'end' }}>
               <label style={{
                 display: 'flex',
@@ -294,8 +158,8 @@ export default function FilterLogistik({
                 <input
                   name="excludeOffline"
                   type="checkbox"
-                  defaultChecked={true}
-                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                  defaultChecked={excludeOffline}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#1565c0' }}
                 />
                 <span style={{ fontSize: '0.9rem', color: '#333', fontWeight: '500' }}>
                   Sembunyikan Offline
@@ -309,93 +173,72 @@ export default function FilterLogistik({
             display: 'flex',
             gap: '12px',
             flexWrap: 'wrap',
+            alignItems: 'center',
             paddingTop: '16px',
             borderTop: '1px solid #f0f0f0'
           }}>
-            <button
-              type="submit"
-              style={{
-                padding: '10px 24px',
-                background: '#1565c0',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                fontWeight: '600',
-                fontSize: '0.9rem',
-                transition: 'background 0.2s',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.background = '#0d47a1'}
-              onMouseLeave={(e) => e.currentTarget.style.background = '#1565c0'}
-            >
-              <span>🔍</span>
+            <button type="submit" style={primaryBtnStyle}>
               Terapkan Filter
             </button>
-            
-            <button
-              type="button"
-              onClick={handleReset}
-              style={{
-                padding: '10px 24px',
-                background: 'white',
-                color: '#666',
-                border: '1px solid #ddd',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                fontWeight: '500',
-                fontSize: '0.9rem',
-                transition: 'all 0.2s'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = '#f5f5f5';
-                e.currentTarget.style.borderColor = '#999';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'white';
-                e.currentTarget.style.borderColor = '#ddd';
-              }}
-            >
+            <button type="button" onClick={handleReset} style={secondaryBtnStyle}>
               Reset
             </button>
-
-            {hasActiveFilters && (
-              <div style={{
-                marginLeft: 'auto',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '0.85rem',
-                color: '#666'
-              }}>
-                <span>Filter aktif:</span>
-                <span style={{
-                  background: '#e3f2fd',
-                  color: '#1565c0',
-                  padding: '4px 12px',
-                  borderRadius: '12px',
-                  fontWeight: '600'
-                }}>
-                  {[searchId, startDate, endDate, statusFilter, channelFilter]
-                    .filter(Boolean)
-                    .length} kondisi
-                </span>
-              </div>
-            )}
           </div>
         </form>
-      )}
+      </details>
 
-      {/* Mobile Responsive */}
       <style jsx>{`
+        summary::-webkit-details-marker { display: none; }
         @media (max-width: 768px) {
-          form > div:first-child {
-            grid-template-columns: 1fr !important;
-          }
+          .filter-grid { grid-template-columns: 1fr !important; }
         }
       `}</style>
     </div>
   );
 }
+
+// Shared Styles
+const labelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: '0.8rem',
+  fontWeight: '600',
+  marginBottom: '6px',
+  color: '#555',
+  textTransform: 'uppercase',
+  letterSpacing: '0.5px'
+};
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '10px 12px',
+  border: '1px solid #ddd',
+  borderRadius: '8px',
+  fontSize: '0.9rem',
+  boxSizing: 'border-box',
+  outline: 'none',
+  transition: 'border-color 0.2s'
+};
+
+const primaryBtnStyle: React.CSSProperties = {
+  padding: '10px 24px',
+  background: '#1565c0',
+  color: 'white',
+  border: 'none',
+  borderRadius: '8px',
+  cursor: 'pointer',
+  fontWeight: '600',
+  fontSize: '0.9rem',
+  transition: 'background 0.2s'
+};
+
+const secondaryBtnStyle: React.CSSProperties = {
+  padding: '10px 24px',
+  background: 'white',
+  color: '#666',
+  border: '1px solid #ddd',
+  borderRadius: '8px',
+  cursor: 'pointer',
+  fontWeight: '500',
+  fontSize: '0.9rem',
+  transition: 'all 0.2s'
+};

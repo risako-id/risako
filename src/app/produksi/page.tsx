@@ -1,10 +1,10 @@
 import { supabaseServer } from "@/lib/supabase-server";
 import { getActiveStoreId, getCurrentEmployee } from "@/lib/auth/role";
+import { workersMapForOrders } from "@/lib/produksi";
 import { catatProduksi } from "./actions";
 import FormProduksi from "@/components/produksi/FormProduksi";
 import { redirect } from "next/navigation";
 
-// Helper format tanggal Indonesia
 function tglID(iso: string | null) {
   if (!iso) return "-";
   return new Date(iso).toLocaleString('id-ID', {
@@ -28,7 +28,7 @@ export default async function ProduksiPage() {
 
   const { data: karyawanData } = await supabaseServer
     .from("employees")
-    .select("id, name")
+    .select("id, name, role")
     .eq("store_id", storeId)
     .in("role", ["produksi", "owner"]);
 
@@ -48,9 +48,7 @@ export default async function ProduksiPage() {
   let employeeMap: Record<string, string> = {};
   if (employeeIds.size > 0) {
     const { data: emps } = await supabaseServer
-      .from("employees")
-      .select("id, name")
-      .in("id", Array.from(employeeIds));
+      .from("employees").select("id, name").in("id", Array.from(employeeIds));
     (emps || []).forEach(e => { employeeMap[e.id] = e.name; });
   }
 
@@ -60,11 +58,11 @@ export default async function ProduksiPage() {
   let productMap: Record<string, string> = {};
   if (productIds.size > 0) {
     const { data: prods } = await supabaseServer
-      .from("products")
-      .select("id, name")
-      .in("id", Array.from(productIds));
+      .from("products").select("id, name").in("id", Array.from(productIds));
     (prods || []).forEach(p => { productMap[p.id] = p.name; });
   }
+
+  const workersMap = await workersMapForOrders((history || []).map(h => h.id));
 
   return (
     <div className="produksi-wrap">
@@ -81,11 +79,11 @@ export default async function ProduksiPage() {
       `}</style>
 
       <h1 className="page-title">Dapur Produksi</h1>
-      <FormProduksi 
-        action={catatProduksi} 
-        skus={skus} 
-        karyawan={karyawanData || []} 
-        currentEmployee={currentEmployee} 
+      <FormProduksi
+        action={catatProduksi}
+        skus={skus}
+        karyawan={karyawanData || []}
+        currentEmployee={currentEmployee}
       />
 
       <h2 className="section-title">Riwayat Produksi</h2>
@@ -94,7 +92,8 @@ export default async function ProduksiPage() {
           <thead>
             <tr>
               <th>Waktu</th>
-              <th>Juru Masak</th>
+              <th>Submitter</th>
+              <th>Pekerja (shift)</th>
               <th>Produk</th>
               <th>Jumlah</th>
               <th>Status</th>
@@ -107,11 +106,20 @@ export default async function ProduksiPage() {
               <tr key={h.id}>
                 <td>{tglID(h.created_at)}</td>
                 <td>{employeeMap[h.employee_id] || "-"}</td>
+                <td>
+                  {(workersMap[h.id] || []).length > 0 ? (
+                    <span style={{ fontWeight: 600, color: "#6a1b9a" }}>
+                      {(workersMap[h.id] || []).join(", ")}
+                    </span>
+                  ) : (
+                    employeeMap[h.employee_id] || "-"
+                  )}
+                </td>
                 <td><strong>{productMap[h.product_id] || "-"}</strong></td>
                 <td>{h.qty_produced} pcs</td>
                 <td>
-                  {h.status === 'pending' ? 
-                    <span style={{ color: '#f57c00', fontWeight: 'bold' }}>Pending QC</span> : 
+                  {h.status === 'pending' ?
+                    <span style={{ color: '#f57c00', fontWeight: 'bold' }}>Pending QC</span> :
                     <span style={{ color: '#2e7d32', fontWeight: 'bold' }}>Validated</span>
                   }
                 </td>
@@ -120,7 +128,7 @@ export default async function ProduksiPage() {
               </tr>
             ))}
             {(!history || history.length === 0) && (
-              <tr><td colSpan={7} style={{ textAlign: 'center', color: '#888' }}>Belum ada riwayat produksi.</td></tr>
+              <tr><td colSpan={8} style={{ textAlign: 'center', color: '#888' }}>Belum ada riwayat produksi.</td></tr>
             )}
           </tbody>
         </table>

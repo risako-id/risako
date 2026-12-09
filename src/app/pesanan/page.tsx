@@ -43,7 +43,9 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const endDate = (resolvedSearchParams.endDate as string) || "";
   const searchId = (resolvedSearchParams.searchId as string) || "";
   const channelFilter = (resolvedSearchParams.channel as string) || "";
-  const excludeOffline = (resolvedSearchParams.excludeOffline as string) === "true";
+
+  // ✅ LOGIKA BARU: default HANYA online. Tampilkan offline kalau user eksplisit minta.
+  const showOffline = (resolvedSearchParams.showOffline as string) === "true";
 
   let orders: any[] = [];
   let settlements: any[] = [];
@@ -77,8 +79,9 @@ export default async function PesananPage({ searchParams }: PageProps) {
       .in("status", allowedStatuses)
       .eq("store_id", storeId);
 
-    // ✅ FILTER OFFLINE: penanda = shop_id NULL (bukan platform_id)
-    if (excludeOffline) {
+    // ✅ DEFAULT: hanya pesanan online (shop_id tidak null).
+    //    Kalau user centang "Tampilkan offline", barulah skip filter ini.
+    if (!showOffline) {
       query = query.not("shop_id", "is", null);
     }
 
@@ -106,7 +109,7 @@ export default async function PesananPage({ searchParams }: PageProps) {
           endDate={endDate}
           statusFilter={statusFilter}
           channelFilter={channelFilter}
-          excludeOffline={excludeOffline}
+          showOffline={showOffline}
           channelOptions={channelOptions}
         />
 
@@ -173,32 +176,4 @@ export default async function PesananPage({ searchParams }: PageProps) {
       <div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
           <h1 style={{ margin: 0 }}>Pesanan Online</h1>
-          <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
-        </div>
-
-        <TabNavigation activeTab={activeTab} />
-
-        <SyncHistoryModal logs={syncLogs} />
-        <SaldoCard total={total} channels={channels} />
-        <MarketplaceMoneyPanel
-          platforms={platformWallets}
-          targetNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
-        />
-        <SettledTable settlements={settlements} />
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-        <h1 style={{ margin: 0 }}>Pesanan Online</h1>
-        <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
-      </div>
-      <TabNavigation activeTab={activeTab} />
-      <div style={{ padding: "40px", textAlign: "center", color: "#888" }}>
-        Tab tidak dikenali.
-      </div>
-    </div>
-  );
-}
+          <ChannelWizard activeStoreId={storeId

@@ -143,7 +143,7 @@ export async function getMenuProduksi(token: string): Promise<ActionResult> {
       .order("name"),
 
     supabaseServer.from("production_orders")
-      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name), validator:employees!production_orders_validated_by_fkey(name), workers:production_workers(employee_id, employees(name))")
+      .select("id, created_at, qty_produced, status, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name), validator:employees!production_orders_validated_by_fkey(name)")
       .eq("store_id", s.storeId)
       .order("created_at", { ascending: false })
       .limit(10),
@@ -173,8 +173,14 @@ export async function laporProduksiKiosk(token: string, skuId: string, qty: numb
     .from("skus").select("id, product_id").eq("id", skuId).eq("store_id", s.storeId).single();
   if (!sku) return { ok: false, message: "Produk tidak ditemukan di toko aktif." };
 
-  // Pekerja = shift yang memuat waktu lapor, bukan sekadar submitter.
-  const workers = await activeProductionWorkers(s.storeId, new Date());
+  // Pekerja = shift yang memuat waktu lapor
+  let workers;
+  try {
+    workers = await activeProductionWorkers(s.storeId, new Date());
+  } catch (e: any) {
+    return { ok: false, message: `Gagal memuat pekerja shift: ${e.message}` };
+  }
+
   if (workers.length === 0) {
     return {
       ok: false,
@@ -186,14 +192,20 @@ export async function laporProduksiKiosk(token: string, skuId: string, qty: numb
   const { data: order, error } = await supabaseServer.from("production_orders").insert({
     store_id: s.storeId,
     product_id: sku.product_id,
-    employee_id: s.employeeId, // submitter = jejak audit
+    employee_id: s.employeeId,
     qty_produced: qty,
     note: `${note || "Produksi Kiosk"} | Pekerja shift: ${workerNames}`,
     status: "pending",
   }).select("id").single();
   if (error) return { ok: false, message: error.message };
 
-  await setProductionWorkers(s.storeId, order.id, workers.map((w) => w.id));
+  // Simpan daftar pekerja (graceful: kalau tabel belum ada, abaikan)
+  try {
+    await setProductionWorkers(s.storeId, order.id, workers.map((w) => w.id));
+  } catch (e: any) {
+    // Log error tapi jangan gagalkan seluruh proses
+    console.error("Gagal menyimpan production_workers:", e.message);
+  }
 
   revalidatePath("/kiosk/produksi");
   revalidatePath("/produksi");

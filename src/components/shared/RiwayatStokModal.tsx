@@ -47,6 +47,36 @@ function dateKey(iso: string) {
   }).format(new Date(iso));
 }
 
+// Persingkat UUID jadi 8 karakter pertama
+function shortId(id: string | null | undefined) {
+  if (!id) return null;
+  return id.length > 8 ? id.slice(0, 8) : id;
+}
+
+// Parse note untuk extract info terstruktur
+function parseNote(note: string | null) {
+  if (!note) return { main: "", workers: null, validator: null, orderId: null };
+  
+  // Pattern: "Hasil Produksi divalidasi: 10 pcs (order abc-123...) | Pekerja: A, B | Validator: C"
+  const orderMatch = note.match(/\(order\s+([a-f0-9-]+)/i);
+  const workerMatch = note.match(/\|?\s*Pekerja\s*:\s*([^-|]+?)(?:\s*\||$)/i);
+  const validatorMatch = note.match(/\|?\s*Validator\s*:\s*([^-|]+?)(?:\s*\||$)/i);
+  
+  // Ambil teks sebelum pipe pertama atau sebelum "(order"
+  let main = note;
+  const pipeIdx = note.indexOf("|");
+  if (pipeIdx > 0) main = note.slice(0, pipeIdx).trim();
+  const orderIdx = main.indexOf("(order");
+  if (orderIdx > 0) main = main.slice(0, orderIdx).trim();
+  
+  return {
+    main,
+    workers: workerMatch?.[1]?.trim() || null,
+    validator: validatorMatch?.[1]?.trim() || null,
+    orderId: orderMatch?.[1] || null,
+  };
+}
+
 export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
   kind: RiwayatKind; id: string; name: string; unit: string; accent: Accent;
 }) {
@@ -145,21 +175,60 @@ export default function RiwayatStokModal({ kind, id, name, unit, accent }: {
               const positive = r.qty > 0;
               const icBg = isAdj ? "#fff3e0" : positive ? "#e8f5e9" : "#ffebee";
               const qtyColor = isAdj ? "#ef6c00" : positive ? "#2e7d32" : "#c62828";
+              const parsed = parseNote(r.note);
+              const actor = r.actor || "Sistem";
+
               return (
                 <div key={r.id} className="inv-tl">
                   <div className="inv-tl-ic" style={{ background: icBg }}>{m.icon}</div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    {/* Header: tipe + qty */}
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 4 }}>
                       <span className="inv-chip" style={isAdj ? { background: "#fff3e0", color: "#ef6c00" } : undefined}>{m.label}</span>
                       <strong style={{ color: qtyColor, fontSize: "1rem" }}>
                         {positive ? "+" : ""}{r.qty.toLocaleString("id-ID")} {unit}
                       </strong>
                     </div>
-                    {r.note && <p style={{ margin: "6px 0 0", fontSize: ".85rem", color: "#4a4458", lineHeight: 1.45 }}>{r.note}</p>}
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-                      <span className="inv-chip">👤 {r.actor || "Sistem"}</span>
-                      {r.orderRef && <span className="inv-chip">🧾 {r.orderRef}</span>}
-                      <span className="inv-chip">🕒 {fmtTime(r.at)} • {relTime(r.at)}</span>
+
+                    {/* Deskripsi utama */}
+                    {parsed.main && (
+                      <p style={{ margin: "4px 0 0", fontSize: ".85rem", color: "#241f31", lineHeight: 1.45, fontWeight: 500 }}>
+                        {parsed.main}
+                        {parsed.orderId && (
+                          <span style={{ color: "#6b6478", fontWeight: 400 }}>
+                            {" "}<code style={{ background: "#f3f0f7", padding: "1px 5px", borderRadius: 4, fontSize: ".75rem" }}>
+                              #{shortId(parsed.orderId)}
+                            </code>
+                          </span>
+                        )}
+                      </p>
+                    )}
+
+                    {/* Meta info: actor, pekerja, validator */}
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, fontSize: ".75rem" }}>
+                      <span className="inv-chip" style={{ background: "#e3f2fd", color: "#1565c0" }}>
+                        📝 {actor}
+                      </span>
+                      {parsed.workers && parsed.workers !== "-" && (
+                        <span className="inv-chip" style={{ background: "#f3e5f5", color: "#6a1b9a" }}>
+                          👷 {parsed.workers}
+                        </span>
+                      )}
+                      {parsed.validator && parsed.validator !== "-" && (
+                        <span className="inv-chip" style={{ background: "#e8f5e9", color: "#2e7d32" }}>
+                          ✅ {parsed.validator}
+                        </span>
+                      )}
+                      {r.orderRef && (
+                        <span className="inv-chip">
+                          🧾 {shortId(r.orderRef)}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Waktu */}
+                    <div style={{ fontSize: ".72rem", color: "#9a94a8", marginTop: 6 }}>
+                      🕒 {fmtTime(r.at)} • {relTime(r.at)}
                     </div>
                   </div>
                 </div>

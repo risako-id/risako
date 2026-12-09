@@ -13,7 +13,7 @@ interface FilterLogistikProps {
   endDate: string;
   statusFilter: string;
   channelFilter: string;
-  excludeOffline?: boolean; // ✅ Pastikan ada
+  excludeOffline?: boolean;
   channelOptions: ChannelOption[];
 }
 
@@ -23,7 +23,7 @@ export default function FilterLogistik({
   endDate,
   statusFilter,
   channelFilter,
-  excludeOffline = true, // ✅ Default true
+  excludeOffline = true,
   channelOptions,
 }: FilterLogistikProps) {
   const router = useRouter();
@@ -32,9 +32,9 @@ export default function FilterLogistik({
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     const params = new URLSearchParams();
-    
+
     params.set('tab', 'logistik');
-    
+
     const searchIdVal = formData.get('searchId') as string;
     const startDateVal = formData.get('startDate') as string;
     const endDateVal = formData.get('endDate') as string;
@@ -47,8 +47,8 @@ export default function FilterLogistik({
     if (endDateVal) params.set('endDate', endDateVal);
     if (statusVal) params.set('status', statusVal);
     if (channelVal) params.set('channel', channelVal);
-    if (excludeOfflineVal) params.set('excludeOffline', 'true'); // ✅ TAMBAH INI
-    
+    if (excludeOfflineVal) params.set('excludeOffline', 'true');
+
     router.push(`/pesanan?${params.toString()}`);
   };
 
@@ -156,7 +156,7 @@ export default function FilterLogistik({
                 <input
                   name="excludeOffline"
                   type="checkbox"
-                  defaultChecked={excludeOffline} // ✅ Gunakan prop
+                  defaultChecked={excludeOffline}
                   style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#1565c0' }}
                 />
                 <span style={{ fontSize: '0.9rem', color: '#333', fontWeight: '500' }}>

@@ -13,7 +13,7 @@ interface FilterLogistikProps {
   endDate: string;
   statusFilter: string;
   channelFilter: string;
-  excludeOffline?: boolean; // Tambahkan ini
+  excludeOffline?: boolean; // ✅ Pastikan ada
   channelOptions: ChannelOption[];
 }
 
@@ -23,7 +23,7 @@ export default function FilterLogistik({
   endDate,
   statusFilter,
   channelFilter,
-  excludeOffline = true,
+  excludeOffline = true, // ✅ Default true
   channelOptions,
 }: FilterLogistikProps) {
   const router = useRouter();
@@ -47,7 +47,7 @@ export default function FilterLogistik({
     if (endDateVal) params.set('endDate', endDateVal);
     if (statusVal) params.set('status', statusVal);
     if (channelVal) params.set('channel', channelVal);
-    if (excludeOfflineVal) params.set('excludeOffline', 'true');
+    if (excludeOfflineVal) params.set('excludeOffline', 'true'); // ✅ TAMBAH INI
     
     router.push(`/pesanan?${params.toString()}`);
   };
@@ -67,7 +67,6 @@ export default function FilterLogistik({
       overflow: 'hidden',
       boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
     }}>
-      {/* Header Collapsible */}
       <details open style={{ border: 'none' }}>
         <summary style={{
           padding: '16px 20px',
@@ -96,7 +95,6 @@ export default function FilterLogistik({
           <span style={{ fontSize: '0.85rem', color: '#666' }}>▼</span>
         </summary>
 
-        {/* Form Body */}
         <form onSubmit={handleFilter} style={{ padding: '20px' }}>
           <div className="filter-grid" style={{
             display: 'grid',
@@ -158,7 +156,7 @@ export default function FilterLogistik({
                 <input
                   name="excludeOffline"
                   type="checkbox"
-                  defaultChecked={excludeOffline}
+                  defaultChecked={excludeOffline} // ✅ Gunakan prop
                   style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#1565c0' }}
                 />
                 <span style={{ fontSize: '0.9rem', color: '#333', fontWeight: '500' }}>
@@ -168,7 +166,6 @@ export default function FilterLogistik({
             </div>
           </div>
 
-          {/* Action Buttons */}
           <div style={{
             display: 'flex',
             gap: '12px',
@@ -197,7 +194,6 @@ export default function FilterLogistik({
   );
 }
 
-// Shared Styles
 const labelStyle: React.CSSProperties = {
   display: 'block',
   fontSize: '0.8rem',

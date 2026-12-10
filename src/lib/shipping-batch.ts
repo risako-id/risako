@@ -53,7 +53,13 @@ export async function createShippingBatch(
   // Simpan Pekerja Packing
   await setPackingWorkers(storeId, batch.id, workerIds);
 
-  return { batchId: batch.id, totalFee, workerCount: workerIds.length, rate };
+  return { 
+    batchId: batch.id, 
+    totalOrders: totalOrders,
+    totalFee, 
+    workerCount: workerIds.length, 
+    rate 
+  };
 }
 
 export async function getReadyToShipOrders(storeId: string) {

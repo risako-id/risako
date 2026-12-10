@@ -1,19 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 
-export function tiktokApiBase(): string {
-  if (process.env.TIKTOK_API_BASE) return process.env.TIKTOK_API_BASE;
-  return process.env.TIKTOK_SANDBOX === 'true'
-    ? 'https://open-api-sandbox.tiktokglobalshop.com'
-    : 'https://open-api.tiktokglobalshop.com';
-}
-
-export function tiktokAuthBase(): string {
-  if (process.env.TIKTOK_AUTH_BASE) return process.env.TIKTOK_AUTH_BASE;
-  return process.env.TIKTOK_SANDBOX === 'true'
-    ? 'https://auth-sandbox.tiktok-shops.com'
-    : 'https://auth.tiktok-shops.com';
-}
-
 // Fungsi untuk memastikan token selalu valid (auto-refresh)
 export async function getValidTikTokToken(
   supabase: SupabaseClient,
@@ -34,13 +20,13 @@ export async function getValidTikTokToken(
 
   const now = new Date();
   const expiresAt = new Date(tokenData.access_expires_at);
-
+  
   // 2. Cek: Apakah token akan expired dalam 1 jam ke depan?
   const bufferTime = 60 * 60 * 1000;
-
+  
   if (expiresAt.getTime() - now.getTime() < bufferTime) {
     // --- PROSES REFRESH TOKEN ---
-    const refreshUrl = new URL(`${tiktokAuthBase()}/api/v2/token/refresh`);
+    const refreshUrl = new URL('https://auth.tiktok-shops.com/api/v2/token/refresh');
     refreshUrl.searchParams.append('app_key', appKey);
     refreshUrl.searchParams.append('app_secret', appSecret);
     refreshUrl.searchParams.append('refresh_token', tokenData.refresh_token);
@@ -54,7 +40,7 @@ export async function getValidTikTokToken(
     }
 
     const newToken = refreshData.data;
-
+    
     const newExpiresAt = new Date(Date.now() + newToken.access_token_expire_in * 1000).toISOString();
     const newRefreshExpiresAt = new Date(Date.now() + newToken.refresh_token_expire_in * 1000).toISOString();
 
@@ -80,7 +66,6 @@ export async function getValidTikTokToken(
     };
   }
 
-  // 3. Jika token masih lama, langsung kembalikan token yang ada di database
   return {
     access_token: tokenData.access_token,
     shop_cipher: tokenData.shop_cipher,

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
-import { getValidTikTokToken } from '@/lib/tiktok';
+import { getValidTikTokToken, tiktokApiBase } from '@/lib/tiktok';
 
 export const dynamic = 'force-dynamic';
 
@@ -81,10 +81,9 @@ export async function POST(request: Request) {
       payload.tts_notification_id ||
       `fallback-${orderId}-${orderStatus || 'UNKNOWN'}`;
 
-    if (
-      orderStatus &&
-      ['UNPAID', 'AWAITING_SHIPMENT'].includes(orderStatus)
-    ) {
+    // Hanya UNPAID yang di-skip. AWAITING_SHIPMENT HARUS diproses
+    // agar order masuk antrian Cetak Resi.
+    if (orderStatus && ['UNPAID'].includes(orderStatus)) {
       await supabase.from('webhook_logs').upsert(
         {
           external_event_id: notificationId,
@@ -204,7 +203,7 @@ export async function POST(request: Request) {
     params.sign = sign;
 
     const queryString = new URLSearchParams(params).toString();
-    const url = `https://open-api.tiktokglobalshop.com${path}?${queryString}`;
+    const url = `${tiktokApiBase()}${path}?${queryString}`;
 
     const orderDetailsResponse = await fetch(url, {
       method: 'GET',
@@ -269,7 +268,7 @@ export async function POST(request: Request) {
         .insert({
           store_id: storeId,
           platform_id: platformId,
-          shop_id: shopId, // ✅ FIX: TAMBAH shop_id
+          shop_id: shopId,
           external_order_id: orderId,
           status: effectiveStatus,
           total_amount:

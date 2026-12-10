@@ -17,8 +17,8 @@ export async function createShippingBatch(
       .select("divisions(commission_rate)")
       .eq("id", workerIds[0])
       .single();
-    if ((emp?.divisions as any)?.commission_rate) {
-      rate = Number((emp.divisions as any).commission_rate);
+    if (emp && (emp as any)?.divisions?.commission_rate) {
+      rate = Number((emp as any).divisions.commission_rate);
     }
   }
 

@@ -12,17 +12,11 @@ function generateTikTokSignature(
 ): string {
   const sortedKeys = Object.keys(params).sort();
   let signString = appSecret + path;
-
   for (const key of sortedKeys) {
     signString += key + params[key];
   }
-
   signString += appSecret;
-
-  return crypto
-    .createHmac('sha256', appSecret)
-    .update(signString)
-    .digest('hex');
+  return crypto.createHmac('sha256', appSecret).update(signString).digest('hex');
 }
 
 export async function POST(request: Request) {
@@ -36,7 +30,6 @@ export async function POST(request: Request) {
   }
 
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
   let logId: string | null = null;
 
   try {
@@ -63,37 +56,27 @@ export async function POST(request: Request) {
     }
 
     const payload = JSON.parse(rawBody);
-
     if (!payload?.data?.order_id) {
       return new NextResponse(null, { status: 200 });
     }
 
     const eventData = payload.data;
     const orderId = String(eventData.order_id);
-    const orderStatus = eventData.order_status
-      ? String(eventData.order_status)
-      : null;
-
+    const orderStatus = eventData.order_status ? String(eventData.order_status) : null;
     const shopIdRaw = payload.shop_id || eventData.shop_id;
     const shopId = shopIdRaw ? String(shopIdRaw) : null;
-
     const notificationId =
-      payload.tts_notification_id ||
-      `fallback-${orderId}-${orderStatus || 'UNKNOWN'}`;
+      payload.tts_notification_id || `fallback-${orderId}-${orderStatus || 'UNKNOWN'}`;
 
-    // HANYA skip UNPAID. AWAITING_SHIPMENT HARUS diproses untuk Cetak Resi!
+    // ✅ FIX: Hanya skip UNPAID. AWAITING_SHIPMENT HARUS diproses untuk Cetak Resi.
     if (orderStatus && ['UNPAID'].includes(orderStatus)) {
       await supabase.from('webhook_logs').upsert(
         {
           external_event_id: notificationId,
           status: `SKIP_STATUS: ${orderStatus}`,
         },
-        {
-          onConflict: 'external_event_id',
-          ignoreDuplicates: true,
-        }
+        { onConflict: 'external_event_id', ignoreDuplicates: true }
       );
-
       return new NextResponse(null, { status: 200 });
     }
 
@@ -103,10 +86,7 @@ export async function POST(request: Request) {
 
     const { data: logData, error: logError } = await supabase
       .from('webhook_logs')
-      .insert({
-        external_event_id: notificationId,
-        status: 'processing',
-      })
+      .insert({ external_event_id: notificationId, status: 'processing' })
       .select()
       .single();
 
@@ -118,30 +98,19 @@ export async function POST(request: Request) {
           .eq('external_event_id', notificationId)
           .maybeSingle();
 
-        if (!existingLog) {
-          return new NextResponse(null, { status: 200 });
-        }
+        if (!existingLog) return new NextResponse(null, { status: 200 });
 
         const existingStatus = existingLog.status || '';
-
-        if (
-          existingStatus === 'processed' ||
-          existingStatus.startsWith('SKIP_STATUS')
-        ) {
+        if (existingStatus === 'processed' || existingStatus.startsWith('SKIP_STATUS')) {
           return new NextResponse(null, { status: 200 });
         }
-
         if (
           existingStatus.startsWith('CRASH') ||
           existingStatus.startsWith('ERROR') ||
           existingStatus.startsWith('PARTIAL')
         ) {
           logId = existingLog.id;
-
-          await supabase
-            .from('webhook_logs')
-            .update({ status: 'processing' })
-            .eq('id', logId);
+          await supabase.from('webhook_logs').update({ status: 'processing' }).eq('id', logId);
         } else {
           return new NextResponse(null, { status: 200 });
         }
@@ -152,25 +121,16 @@ export async function POST(request: Request) {
       logId = logData.id;
     }
 
-    const tokenData = await getValidTikTokToken(
-      supabase,
-      shopId,
-      appKey,
-      appSecret
-    );
+    const tokenData = await getValidTikTokToken(supabase, shopId, appKey, appSecret);
 
     if (!tokenData.shop_cipher) {
       throw new Error(`Shop Cipher kosong untuk Shop ID: ${shopId}`);
     }
-
     if (!tokenData.store_id) {
       await supabase
         .from('webhook_logs')
-        .update({
-          status: `ERROR_STORE_MAPPING: ${shopId}`,
-        })
+        .update({ status: `ERROR_STORE_MAPPING: ${shopId}` })
         .eq('id', logId);
-
       return new NextResponse('Store mapping missing', { status: 500 });
     }
 
@@ -181,26 +141,21 @@ export async function POST(request: Request) {
       .select('id')
       .eq('name', 'tiktok')
       .single();
-
     if (platformError || !platformData) {
       throw new Error('Platform TikTok belum ada di database');
     }
-
     const platformId = platformData.id;
 
     const path = '/order/202507/orders';
     const timestamp = Math.floor(Date.now() / 1000).toString();
-
     const params: Record<string, string> = {
       app_key: appKey,
       timestamp,
       ids: orderId,
       shop_cipher: tokenData.shop_cipher,
     };
-
     const sign = generateTikTokSignature(path, params, appSecret);
     params.sign = sign;
-
     const queryString = new URLSearchParams(params).toString();
     const url = `${tiktokApiBase()}${path}?${queryString}`;
 
@@ -215,38 +170,26 @@ export async function POST(request: Request) {
 
     if (!orderDetailsResponse.ok) {
       const errText = await orderDetailsResponse.text();
-      throw new Error(
-        `Gagal ambil detail pesanan: ${errText.substring(0, 200)}`
-      );
+      throw new Error(`Gagal ambil detail pesanan: ${errText.substring(0, 200)}`);
     }
 
     const orderDetails = await orderDetailsResponse.json();
-
     if (orderDetails.code !== 0) {
       throw new Error(`TikTok API error: ${orderDetails.message}`);
     }
 
     const orderDataAPI = orderDetails.data?.orders?.[0];
-
     if (!orderDataAPI) {
       throw new Error('Data pesanan tidak ditemukan di API TikTok');
     }
 
     const lineItems = orderDataAPI.line_items || [];
-
     if (lineItems.length === 0) {
-      await supabase
-        .from('webhook_logs')
-        .update({ status: 'ERROR_LINE_ITEMS_KOSONG' })
-        .eq('id', logId);
-
+      await supabase.from('webhook_logs').update({ status: 'ERROR_LINE_ITEMS_KOSONG' }).eq('id', logId);
       return new NextResponse(null, { status: 200 });
     }
 
-    const effectiveStatus = orderDataAPI.status
-      ? String(orderDataAPI.status)
-      : orderStatus;
-
+    const effectiveStatus = orderDataAPI.status ? String(orderDataAPI.status) : orderStatus;
     if (!effectiveStatus) {
       throw new Error('Status pesanan tidak diketahui');
     }
@@ -270,47 +213,31 @@ export async function POST(request: Request) {
           shop_id: shopId,
           external_order_id: orderId,
           status: effectiveStatus,
-          total_amount:
-            parseFloat(orderDataAPI.payment?.total_amount) || 0,
+          total_amount: parseFloat(orderDataAPI.payment?.total_amount) || 0,
           ordered_at: orderDataAPI.create_time
             ? new Date(Number(orderDataAPI.create_time) * 1000).toISOString()
             : null,
         })
         .select()
         .single();
-
-      if (orderError) {
-        throw new Error(`Gagal insert order: ${orderError.message}`);
-      }
-
+      if (orderError) throw new Error(`Gagal insert order: ${orderError.message}`);
       orderData = newOrder;
     } else if (orderData.status !== effectiveStatus) {
       const { error: updateOrderError } = await supabase
         .from('orders')
-        .update({
-          status: effectiveStatus,
-          updated_at: new Date().toISOString(),
-        })
+        .update({ status: effectiveStatus, updated_at: new Date().toISOString() })
         .eq('id', orderData.id);
-
       if (updateOrderError) {
-        throw new Error(
-          `Gagal update status order: ${updateOrderError.message}`
-        );
+        throw new Error(`Gagal update status order: ${updateOrderError.message}`);
       }
     }
 
-    if (!orderData) {
-      throw new Error('Gagal mendapatkan data pesanan');
-    }
+    if (!orderData) throw new Error('Gagal mendapatkan data pesanan');
 
     const skuErrors: string[] = [];
 
     for (const item of lineItems) {
-      const candidateKeys = [item.seller_sku, item.sku_id]
-        .filter(Boolean)
-        .map(String);
-
+      const candidateKeys = [item.seller_sku, item.sku_id].filter(Boolean).map(String);
       const qty = Number(item.quantity) || 1;
 
       let mappingData: any = null;
@@ -324,7 +251,6 @@ export async function POST(request: Request) {
           .eq('platform_id', platformId)
           .eq('external_sku_id', key)
           .maybeSingle();
-
         if (mapping) {
           mappingData = mapping;
           matchedExternalSku = key;
@@ -342,7 +268,6 @@ export async function POST(request: Request) {
         .select('cost_price')
         .eq('id', mappingData.sku_id)
         .maybeSingle();
-
       const historicalCost = Number(skuData?.cost_price ?? 0);
 
       const { data: existingItem } = await supabase
@@ -364,11 +289,8 @@ export async function POST(request: Request) {
             historical_cost: historicalCost,
             store_id: storeId,
           });
-
         if (insertItemError) {
-          throw new Error(
-            `Gagal insert order_item (${matchedExternalSku}): ${insertItemError.message}`
-          );
+          throw new Error(`Gagal insert order_item (${matchedExternalSku}): ${insertItemError.message}`);
         }
       }
     }
@@ -389,10 +311,7 @@ export async function POST(request: Request) {
             .eq('order_item_id', item.id)
             .eq('movement_type', 'sale')
             .maybeSingle();
-
-          if (existingMovement) {
-            continue;
-          }
+          if (existingMovement) continue;
 
           const { error: movementError } = await supabase
             .from('stock_movements')
@@ -403,11 +322,8 @@ export async function POST(request: Request) {
               order_item_id: item.id,
               note: `Penjualan TikTok: ${orderId}`,
             });
-
           if (movementError) {
-            throw new Error(
-              `Gagal insert mutasi stok: ${movementError.message}`
-            );
+            throw new Error(`Gagal insert mutasi stok: ${movementError.message}`);
           }
 
           const { data: packRecipes, error: packRecipeError } = await supabase
@@ -435,24 +351,16 @@ export async function POST(request: Request) {
         ? `PARTIAL_SKU: ${skuErrors.join(',').substring(0, 100)}`
         : 'processed';
 
-    await supabase
-      .from('webhook_logs')
-      .update({ status: finalStatus })
-      .eq('id', logId);
-
+    await supabase.from('webhook_logs').update({ status: finalStatus }).eq('id', logId);
     return new NextResponse(null, { status: 200 });
   } catch (err: any) {
     console.error('Webhook Error:', err);
-
     if (logId) {
       await supabase
         .from('webhook_logs')
-        .update({
-          status: `CRASH: ${String(err.message).substring(0, 100)}`,
-        })
+        .update({ status: `CRASH: ${String(err.message).substring(0, 100)}` })
         .eq('id', logId);
     }
-
     return new NextResponse('Internal Server Error', { status: 500 });
   }
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
-import { getValidTikTokToken, tiktokApiBase } from '@/lib/tiktok';
+import { getValidTikTokToken } from '@/lib/tiktok';
 
 export const dynamic = 'force-dynamic';
 
@@ -81,9 +81,10 @@ export async function POST(request: Request) {
       payload.tts_notification_id ||
       `fallback-${orderId}-${orderStatus || 'UNKNOWN'}`;
 
-    // Hanya UNPAID yang di-skip. AWAITING_SHIPMENT HARUS diproses
-    // agar order masuk antrian Cetak Resi.
-    if (orderStatus && ['UNPAID'].includes(orderStatus)) {
+    if (
+      orderStatus &&
+      ['UNPAID', 'AWAITING_SHIPMENT'].includes(orderStatus)
+    ) {
       await supabase.from('webhook_logs').upsert(
         {
           external_event_id: notificationId,
@@ -203,7 +204,7 @@ export async function POST(request: Request) {
     params.sign = sign;
 
     const queryString = new URLSearchParams(params).toString();
-    const url = `${tiktokApiBase()}${path}?${queryString}`;
+    const url = `https://open-api.tiktokglobalshop.com${path}?${queryString}`;
 
     const orderDetailsResponse = await fetch(url, {
       method: 'GET',

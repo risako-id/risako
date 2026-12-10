@@ -21,8 +21,9 @@ export async function getValidTikTokToken(
   const now = new Date();
   const expiresAt = new Date(tokenData.access_expires_at);
   
-  // 2. Cek: Apakah token akan expired dalam 1 jam ke depan?
-  const bufferTime = 60 * 60 * 1000;
+  // 2. Cek: Apakah token akan expired dalam 1 jam ke depan? (3600000 ms)
+  // Kita pakai buffer 1 jam agar aman jika webhook masuk pas detik-detik akhir
+  const bufferTime = 60 * 60 * 1000; 
   
   if (expiresAt.getTime() - now.getTime() < bufferTime) {
     // --- PROSES REFRESH TOKEN ---
@@ -41,14 +42,16 @@ export async function getValidTikTokToken(
 
     const newToken = refreshData.data;
     
+    // Hitung tanggal expired baru
     const newExpiresAt = new Date(Date.now() + newToken.access_token_expire_in * 1000).toISOString();
     const newRefreshExpiresAt = new Date(Date.now() + newToken.refresh_token_expire_in * 1000).toISOString();
 
+    // Simpan token baru ke database
     const { error: updateError } = await supabase
       .from('tiktok_tokens')
       .update({
         access_token: newToken.access_token,
-        refresh_token: newToken.refresh_token,
+        refresh_token: newToken.refresh_token, // TikTok selalu merotasi refresh token
         access_expires_at: newExpiresAt,
         refresh_expires_at: newRefreshExpiresAt,
         updated_at: new Date().toISOString()
@@ -59,6 +62,7 @@ export async function getValidTikTokToken(
       throw new Error(`Gagal update token baru ke database: ${updateError.message}`);
     }
 
+    // Kembalikan token yang baru
     return {
       access_token: newToken.access_token,
       shop_cipher: tokenData.shop_cipher,
@@ -66,6 +70,7 @@ export async function getValidTikTokToken(
     };
   }
 
+  // 3. Jika token masih lama, langsung kembalikan token yang ada di database
   return {
     access_token: tokenData.access_token,
     shop_cipher: tokenData.shop_cipher,

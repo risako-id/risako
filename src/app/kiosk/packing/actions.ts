@@ -3,6 +3,8 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 import { applyValidasi } from "@/lib/validasi";
+import { activePackingWorkers } from "@/lib/packing-workers";
+import { createShippingBatch } from "@/lib/shipping-batch";
 
 const FACE_THRESHOLD = 0.6;
 const SESSION_MINUTES = 5;
@@ -17,6 +19,8 @@ type ActionResult = {
   pending?: any[];
   skus?: any[];
   kemasan?: any[];
+  orders?: any[];
+  batchResult?: any;
 };
 
 function dist(a: number[], b: number[]) {
@@ -140,7 +144,7 @@ export async function getMenuPacking(token: string): Promise<ActionResult> {
   const s = await requireSession(token);
   if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
 
-  const [{ data: pending }, { data: skusRaw }, kemasan] = await Promise.all([
+  const [{ data: pending }, { data: skusRaw }, kemasan, { data: orders }] = await Promise.all([
     supabaseServer.from("production_orders")
       .select("id, created_at, qty_produced, note, products!production_orders_product_id_fkey(name), employees!production_orders_employee_id_fkey(name)")
       .eq("store_id", s.storeId)
@@ -151,6 +155,16 @@ export async function getMenuPacking(token: string): Promise<ActionResult> {
       .eq("store_id", s.storeId)
       .order("sku_code"),
     fetchKemasan(s.storeId),
+    supabaseServer.from("orders")
+      .select(`
+        id, external_order_id, created_at, total_amount, status,
+        platforms(name),
+        order_items(quantity, skus(sku_code, products(name)))
+      `)
+      .eq("store_id", s.storeId)
+      .eq("status", "AWAITING_SHIPMENT")
+      .is("shipping_batch_id", null)
+      .order("created_at", { ascending: true }),
   ]);
 
   const ids = (skusRaw || []).map((x: any) => x.product_id).filter(Boolean);
@@ -161,7 +175,7 @@ export async function getMenuPacking(token: string): Promise<ActionResult> {
   }
   const skus = (skusRaw || []).map((x: any) => ({ ...x, product_name: prodMap.get(x.product_id) || x.sku_code }));
 
-  return { ok: true, message: "", name: s.name, label: s.label, pending: pending || [], skus, kemasan };
+  return { ok: true, message: "", name: s.name, label: s.label, pending: pending || [], skus, kemasan, orders: orders || [] };
 }
 
 export async function validasiKiosk(token: string, productionId: string, wasteQty: number, wasteReason: string): Promise<ActionResult> {
@@ -177,6 +191,30 @@ export async function validasiKiosk(token: string, productionId: string, wasteQt
   revalidatePath("/produk");
   revalidatePath("/bahan-baku");
   return { ok: true, message: "" };
+}
+
+export async function eksekusiBatchKiosk(token: string, orderIds: string[]): Promise<ActionResult> {
+  const s = await requireSession(token);
+  if (!s) return { ok: false, expired: true, message: "Sesi berakhir. Verifikasi wajah lagi." };
+  if (!orderIds || orderIds.length === 0) return { ok: false, message: "Pilih minimal 1 order." };
+
+  try {
+    const workers = await activePackingWorkers(s.storeId);
+    const workerIds = workers.map(w => w.id);
+
+    const result = await createShippingBatch(s.storeId, orderIds, s.employeeId, workerIds);
+
+    revalidatePath("/kiosk/packing");
+    revalidatePath("/pesanan");
+
+    return { 
+      ok: true, 
+      message: `✅ ${result.totalOrders} resi dicetak. Upah: Rp ${result.totalFee.toLocaleString('id-ID')}`,
+      batchResult: result 
+    };
+  } catch (e: any) {
+    return { ok: false, message: e.message || "Gagal membuat batch." };
+  }
 }
 
 export async function selesaiSesiPacking(token: string): Promise<ActionResult> {

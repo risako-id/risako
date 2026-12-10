@@ -8,6 +8,7 @@ import SettledTable from "@/components/pesanan/SettledTable";
 import ChannelWizard from "@/components/pesanan/ChannelWizard";
 import SyncHistoryModal from "@/components/pesanan/SyncHistoryModal";
 import MarketplaceMoneyPanel from "@/components/pesanan/MarketplaceMoneyPanel";
+import CetakResiPanel from "@/components/pesanan/CetakResiPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,6 @@ export default async function PesananPage({ searchParams }: PageProps) {
   const startDate = (resolvedSearchParams.startDate as string) || "";
   const endDate = (resolvedSearchParams.endDate as string) || "";
   const channelFilter = (resolvedSearchParams.channel as string) || "";
-  // ✅ HAPUS: searchId dan showOffline tidak lagi diproses di sini
 
   let orders: any[] = [];
   let settlements: any[] = [];
@@ -75,12 +75,11 @@ export default async function PesananPage({ searchParams }: PageProps) {
       )
       .in("status", allowedStatuses)
       .eq("store_id", storeId)
-      .not("shop_id", "is", null); // ✅ HARDCODED: Selalu exclude offline
+      .not("shop_id", "is", null);
 
     if (statusFilter) query = query.eq("status", statusFilter);
     if (startDate) query = query.gte("created_at", `${startDate}T00:00:00Z`);
     if (endDate) query = query.lte("created_at", `${endDate}T23:59:59Z`);
-    // ✅ HAPUS: if (searchId) query... (dipindah ke OrderTable)
     if (channelFilter) query = query.eq("shop_id", channelFilter);
 
     const { data } = await query.order("created_at", { ascending: false }).limit(50);
@@ -178,6 +177,33 @@ export default async function PesananPage({ searchParams }: PageProps) {
           targetNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
         />
         <SettledTable settlements={settlements} />
+      </div>
+    );
+  }
+
+  if (activeTab === "cetak-resi") {
+    const { data: readyOrders } = await supabaseServer
+      .from("orders")
+      .select(`
+        id, external_order_id, created_at, total_amount, status, shop_id,
+        platforms(name),
+        order_items(quantity, skus(sku_code, products(name)))
+      `)
+      .eq("store_id", storeId)
+      .eq("status", "AWAITING_SHIPMENT")
+      .is("shipping_batch_id", null)
+      .order("created_at", { ascending: true });
+
+    return (
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+          <h1 style={{ margin: 0 }}>Pesanan Online</h1>
+          <ChannelWizard activeStoreId={storeId} activeStoreName={activeStore?.name || "Toko aktif"} cashAccounts={allAccounts} />
+        </div>
+
+        <TabNavigation activeTab={activeTab} />
+
+        <CetakResiPanel orders={readyOrders || []} />
       </div>
     );
   }

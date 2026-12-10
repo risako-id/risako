@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getFaceApi, captureDescriptor } from "@/lib/face";
-import { masukPacking, getMenuPacking, validasiKiosk, selesaiSesiPacking } from "./actions";
+import { masukPacking, getMenuPacking, validasiKiosk, eksekusiBatchKiosk, selesaiSesiPacking } from "./actions";
+import LabelPrinter from "@/components/kiosk/LabelPrinter";
 
 const IDLE_MS = 5 * 60 * 1000;
 
@@ -32,11 +33,15 @@ export default function KioskPackingPage() {
   const [pending, setPending] = useState<any[]>([]);
   const [skus, setSkus] = useState<any[]>([]);
   const [kemasan, setKemasan] = useState<any[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [pilih, setPilih] = useState("");
   const [wasteQty, setWasteQty] = useState("0");
   const [wasteReason, setWasteReason] = useState("");
   const [submitMsg, setSubmitMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [printOrders, setPrintOrders] = useState<any[]>([]);
 
   function stopCamera() {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -55,6 +60,8 @@ export default function KioskPackingPage() {
     setPending(res.pending ?? []);
     setSkus(res.skus ?? []);
     setKemasan(res.kemasan ?? []);
+    setOrders(res.orders ?? []);
+    setSelectedOrderIds([]);
     setPesan("");
   }
 
@@ -133,6 +140,41 @@ export default function KioskPackingPage() {
     setPilih(""); setWasteQty("0"); setWasteReason("");
     setToast("Produksi divalidasi.");
     await loadMenu(token);
+  }
+
+  const toggleOrder = (id: string) => {
+    setSelectedOrderIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
+  const selectAllOrders = () => {
+    if (selectedOrderIds.length === orders.length) setSelectedOrderIds([]);
+    else setSelectedOrderIds(orders.map(o => o.id));
+  };
+
+  async function handleCetakResi() {
+    if (selectedOrderIds.length === 0) {
+      setToast("Pilih minimal 1 order untuk dicetak.");
+      return;
+    }
+    setBusy(true);
+    const res = await eksekusiBatchKiosk(token, selectedOrderIds);
+    setBusy(false);
+    if (!res.ok) {
+      setToast(res.message);
+      return;
+    }
+    setToast(res.message);
+    setPrintOrders(orders.filter(o => selectedOrderIds.includes(o.id)));
+    setPrinting(true);
+    setTimeout(() => {
+      window.print();
+      setTimeout(() => {
+        setPrinting(false);
+        setPrintOrders([]);
+        setSelectedOrderIds([]);
+        loadMenu(token);
+      }, 500);
+    }, 300);
   }
 
   async function finish() {
@@ -225,8 +267,47 @@ export default function KioskPackingPage() {
             ))}
           </div>
         </div>
+
+        <div className="pk-card pk-wide">
+          <h2 className="pk-h orange">🖨️ Cetak Resi ({orders.length} siap)</h2>
+          <div className="pk-toolbar">
+            <button className="pk-btn ghost" onClick={selectAllOrders}>
+              {selectedOrderIds.length === orders.length && orders.length > 0 ? "Batal Semua" : "Pilih Semua"}
+            </button>
+            <span className="pk-selected">{selectedOrderIds.length} dipilih</span>
+          </div>
+          <div className="pk-scroll">
+            {orders.length === 0 && <p className="pk-empty">Tidak ada order siap cetak.</p>}
+            {orders.map(order => (
+              <div
+                key={order.id}
+                className={`pk-order ${selectedOrderIds.includes(order.id) ? "sel" : ""}`}
+                onClick={() => toggleOrder(order.id)}
+              >
+                <div className="pk-check">{selectedOrderIds.includes(order.id) ? "✅" : "⬜"}</div>
+                <div className="pk-order-info">
+                  <div className="pk-oid">{order.external_order_id}</div>
+                  <div className="pk-platform">{order.platforms?.name || "Channel"}</div>
+                  <div className="pk-items">
+                    {order.order_items?.map((item: any, i: number) => (
+                      <span key={i}>{item.skus?.products?.name || item.skus?.sku_code} ×{item.quantity} | </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {selectedOrderIds.length > 0 && (
+            <div className="pk-fab">
+              <button className="pk-btn primary" onClick={handleCetakResi} disabled={busy}>
+                🖨️ CETAK {selectedOrderIds.length} RESI
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
+      {printing && <LabelPrinter orders={printOrders} />}
       {toast && <div className="pk-toast">{toast}</div>}
     </div>
   );
@@ -260,10 +341,14 @@ const CSS = `
   .pk-btn.ghost{background:#e5e1ea;color:#3a3444}
   .pk-grid{width:100%;max-width:980px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .pk-grid .pk-card:first-child{grid-column:1/-1}
+  .pk-wide{grid-column:1/-1}
   .pk-h{margin:0;padding:12px 16px;font-size:1rem;border-bottom:1px solid #e2dcec}
   .pk-h.teal{color:#00695c;background:linear-gradient(90deg,#e0f2f1,#fff)}
   .pk-h.violet{color:#6a1b9a;background:linear-gradient(90deg,#f3e5f5,#fff)}
   .pk-h.amber{color:#e65100;background:linear-gradient(90deg,#fff3e0,#fff)}
+  .pk-h.orange{color:#e65100;background:linear-gradient(90deg,#fff3e0,#fff)}
+  .pk-toolbar{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#faf8fd;border-bottom:1px solid #e2dcec}
+  .pk-selected{font-size:.85rem;font-weight:700;color:#e65100}
   .pk-scroll{max-height:300px;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
   .pk-scroll::-webkit-scrollbar{width:8px}
   .pk-scroll::-webkit-scrollbar-track{background:#efeaf6}
@@ -283,6 +368,15 @@ const CSS = `
   .pk-stock small{color:#6b6478}
   .pk-stock.low{background:#ffebee;border-color:#ffcdd2;color:#c62828}
   .pk-stock.low small{color:#c62828}
+  .pk-order{display:flex;gap:10px;align-items:center;padding:10px 12px;background:#faf8fd;border:1px solid #e2dcec;border-radius:10px;cursor:pointer;transition:all .15s}
+  .pk-order:hover{background:#fff3e0}
+  .pk-order.sel{background:#fff3e0;border-color:#e65100}
+  .pk-check{font-size:1.2rem}
+  .pk-order-info{flex:1}
+  .pk-oid{font-weight:bold;font-size:.95rem}
+  .pk-platform{color:#666;font-size:.8rem;margin-bottom:4px}
+  .pk-items{font-size:.8rem;color:#333}
+  .pk-fab{position:sticky;bottom:0;padding:12px 16px;background:#fff3e0;border-top:1px solid #ffe0b2;display:flex;justify-content:center}
   .pk-toast{position:fixed;right:16px;bottom:16px;background:#2e7d32;color:#fff;font-weight:700;padding:12px 18px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:9999}
   @media(max-width:760px){.pk-grid{grid-template-columns:1fr}}
 `;

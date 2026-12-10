@@ -61,11 +61,10 @@ export default function CetakResiPanel({ orders }: CetakResiPanelProps) {
 
   const formatRupiah = (n: number) => `Rp ${Number(n).toLocaleString('id-ID')}`;
 
-  const totalFee = selectedIds.size * 700; // Rate default, akan dioverride di server
+  const totalFee = selectedIds.size * 700;
 
   return (
     <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid #e0e0e0', borderRadius: '12px', background: 'white' }}>
-      {/* Header */}
       <div style={{
         padding: '16px 20px', borderBottom: '1px solid #e0e0e0',
         background: 'linear-gradient(90deg, #fff3e0, #fff)',
@@ -101,7 +100,6 @@ export default function CetakResiPanel({ orders }: CetakResiPanelProps) {
         </div>
       </div>
 
-      {/* Toolbar */}
       <div style={{
         padding: '12px 20px', borderBottom: '1px solid #e0e0e0',
         background: '#fafafa', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px'
@@ -135,7 +133,6 @@ export default function CetakResiPanel({ orders }: CetakResiPanelProps) {
         </button>
       </div>
 
-      {/* Table */}
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
           <thead>
@@ -208,7 +205,6 @@ export default function CetakResiPanel({ orders }: CetakResiPanelProps) {
         </table>
       </div>
 
-      {/* Footer Info */}
       {selectedIds.size > 0 && (
         <div style={{
           padding: '12px 20px', background: '#fff3e0', borderTop: '1px solid #ffe0b2',
@@ -223,7 +219,6 @@ export default function CetakResiPanel({ orders }: CetakResiPanelProps) {
         </div>
       )}
 
-      {/* Toast */}
       {toast && (
         <div style={{
           position: 'fixed', right: '20px', bottom: '20px',

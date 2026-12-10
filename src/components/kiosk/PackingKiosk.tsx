@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getFaceApi, captureDescriptor } from "@/lib/face";
-import { masukPacking, getMenuPacking, validasiKiosk, eksekusiBatchKiosk, selesaiSesiPacking } from "./actions";
+import { masukPacking, getMenuPacking, validasiKiosk, eksekusiBatchKiosk, selesaiSesiPacking } from "@/app/kiosk/packing/actions";
 import LabelPrinter from "./LabelPrinter";
 
 const IDLE_MS = 5 * 60 * 1000;

@@ -269,7 +269,7 @@ export async function POST(request: Request) {
         .insert({
           store_id: storeId,
           platform_id: platformId,
-          shop_id: shopId,
+          shop_id: shopId, // ✅ FIX: TAMBAH shop_id
           external_order_id: orderId,
           status: effectiveStatus,
           total_amount:

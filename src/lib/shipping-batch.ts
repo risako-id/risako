@@ -11,30 +11,49 @@ function sign(path: string, params: Record<string, string>, secret: string) {
   return crypto.createHmac("sha256", secret).update(s).digest("hex");
 }
 
-// Ambil package_id + tracking langsung dari TikTok saat cetak (fresh, tidak disimpan)
 async function fetchPackage(shopId: string, orderId: string) {
   const appKey = process.env.TIKTOK_APP_KEY!;
   const appSecret = process.env.TIKTOK_APP_SECRET!;
   const t = await getValidTikTokToken(supabaseServer, shopId, appKey, appSecret);
-  const path = "/order/202507/orders";
   const ts = Math.floor(Date.now() / 1000).toString();
-  const p: Record<string, string> = { app_key: appKey, timestamp: ts, ids: orderId, shop_cipher: t.shop_cipher };
-  p.sign = sign(path, p, appSecret);
-  const url = `${tiktokApiBase()}${path}?${new URLSearchParams(p).toString()}`;
-  const r = await fetch(url, { headers: { "x-tts-access-token": t.access_token } });
-  const j = await r.json();
-  const pkg = j?.data?.orders?.[0]?.packages?.[0];
-  return { packageId: pkg?.package_id ?? null, tracking: pkg?.tracking_number ?? null, token: t };
+
+  const build = (path: string, extra: Record<string, string> = {}) => {
+    const p: Record<string, string> = { app_key: appKey, timestamp: ts, shop_cipher: t.shop_cipher, ...extra };
+    p.sign = sign(path, p, appSecret);
+    return `${tiktokApiBase()}${path}?${new URLSearchParams(p).toString()}`;
+  };
+  const hdr = { "x-tts-access-token": t.access_token };
+
+  // 1) Endpoint khusus package
+  try {
+    const p1 = `/order/202309/orders/${orderId}/packages`;
+    const r1 = await fetch(build(p1), { headers: hdr });
+    const j1 = await r1.json();
+    const pk = j1?.data?.packages?.[0];
+    if (pk?.package_id) return { packageId: pk.package_id, tracking: pk.tracking_number ?? null, token: t, debug: null };
+  } catch {}
+
+  // 2) Fallback: detail order
+  try {
+    const p2 = "/order/202507/orders";
+    const r2 = await fetch(build(p2, { ids: orderId }), { headers: hdr });
+    const j2 = await r2.json();
+    const o = j2?.data?.orders?.[0];
+    const pk2 = o?.packages?.[0];
+    if (pk2?.package_id) return { packageId: pk2.package_id, tracking: pk2.tracking_number ?? null, token: t, debug: null };
+    return { packageId: null, tracking: null, token: t, debug: Object.keys(o || {}).join(",") };
+  } catch (e: any) {
+    return { packageId: null, tracking: null, token: t, debug: "ERR:" + String(e.message).substring(0, 60) };
+  }
 }
 
-// Tembak API ship. SELALU return, tidak throw (cetak batch tidak boleh gagal karena ini)
 async function tryShip(shopId: string, orderId: string) {
   const appKey = process.env.TIKTOK_APP_KEY!;
   const appSecret = process.env.TIKTOK_APP_SECRET!;
   try {
-    const { packageId, tracking, token } = await fetchPackage(shopId, orderId);
+    const { packageId, tracking, token, debug } = await fetchPackage(shopId, orderId);
     if (!packageId) {
-      return { orderId, ok: false, code: "NO_PACKAGE_ID", message: "package_id tidak ditemukan (platform shipping?)" };
+      return { orderId, ok: false, code: "NO_PACKAGE_ID", message: `package_id tidak ditemukan. fields: ${debug}` };
     }
     const path = `/order/202309/orders/${orderId}/packages/${packageId}/ship`;
     const ts = Math.floor(Date.now() / 1000).toString();
@@ -77,8 +96,7 @@ export async function createShippingBatch(
     .select("id").single();
   if (errBatch) throw new Error(errBatch.message);
 
-  // HANYA metadata internal. STATUS TIDAK DISENTUH DI SINI.
-  // Status lokal akan berubah nanti via webhook AWAITING_COLLECTION asli.
+  // Metadata internal saja. STATUS TIDAK DISENTUH (murni webhook).
   const { error: errOrders } = await supabaseServer
     .from("orders")
     .update({ shipping_batch_id: batch.id, label_printed_at: new Date().toISOString() })
@@ -87,7 +105,6 @@ export async function createShippingBatch(
 
   await setPackingWorkers(storeId, batch.id, workerIds);
 
-  // Tembak TikTok ship per order (aman, tidak throw)
   const { data: shopRows } = await supabaseServer
     .from("orders").select("external_order_id, shop_id").in("id", orderIds);
   const syncResults: any[] = [];

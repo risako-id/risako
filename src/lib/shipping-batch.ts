@@ -23,6 +23,7 @@ async function fetchPackage(shopId: string, orderId: string) {
     return `${tiktokApiBase()}${path}?${new URLSearchParams(p).toString()}`;
   };
   const hdr = { "x-tts-access-token": t.access_token };
+  const pick = (pk: any) => pk?.package_id ?? pk?.id ?? null;
 
   // 1) Endpoint khusus package
   try {
@@ -30,7 +31,8 @@ async function fetchPackage(shopId: string, orderId: string) {
     const r1 = await fetch(build(p1), { headers: hdr });
     const j1 = await r1.json();
     const pk = j1?.data?.packages?.[0];
-    if (pk?.package_id) return { packageId: pk.package_id, tracking: pk.tracking_number ?? null, token: t, debug: null };
+    const id = pick(pk);
+    if (id) return { packageId: id, tracking: pk?.tracking_number ?? null, token: t, debug: null };
   } catch {}
 
   // 2) Fallback: detail order
@@ -40,8 +42,15 @@ async function fetchPackage(shopId: string, orderId: string) {
     const j2 = await r2.json();
     const o = j2?.data?.orders?.[0];
     const pk2 = o?.packages?.[0];
-    if (pk2?.package_id) return { packageId: pk2.package_id, tracking: pk2.tracking_number ?? null, token: t, debug: null };
-    return { packageId: null, tracking: null, token: t, debug: Object.keys(o || {}).join(",") };
+    const id2 = pick(pk2);
+    if (id2) return { packageId: id2, tracking: pk2?.tracking_number ?? null, token: t, debug: null };
+    // DUMP isi mentah packages supaya kelihatan strukturnya
+    return {
+      packageId: null,
+      tracking: null,
+      token: t,
+      debug: "packages=" + JSON.stringify(o?.packages ?? null).substring(0, 200),
+    };
   } catch (e: any) {
     return { packageId: null, tracking: null, token: t, debug: "ERR:" + String(e.message).substring(0, 60) };
   }
@@ -53,7 +62,7 @@ async function tryShip(shopId: string, orderId: string) {
   try {
     const { packageId, tracking, token, debug } = await fetchPackage(shopId, orderId);
     if (!packageId) {
-      return { orderId, ok: false, code: "NO_PACKAGE_ID", message: `package_id tidak ditemukan. fields: ${debug}` };
+      return { orderId, ok: false, code: "NO_PACKAGE_ID", message: `package_id tidak ditemukan. ${debug}` };
     }
     const path = `/order/202309/orders/${orderId}/packages/${packageId}/ship`;
     const ts = Math.floor(Date.now() / 1000).toString();

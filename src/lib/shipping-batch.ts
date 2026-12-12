@@ -25,7 +25,6 @@ async function fetchPackage(shopId: string, orderId: string) {
   const hdr = { "x-tts-access-token": t.access_token };
   const pick = (pk: any) => pk?.package_id ?? pk?.id ?? null;
 
-  // 1) Endpoint khusus package
   try {
     const p1 = `/order/202309/orders/${orderId}/packages`;
     const r1 = await fetch(build(p1), { headers: hdr });
@@ -35,7 +34,6 @@ async function fetchPackage(shopId: string, orderId: string) {
     if (id) return { packageId: id, tracking: pk?.tracking_number ?? null, token: t, debug: null };
   } catch {}
 
-  // 2) Fallback: detail order
   try {
     const p2 = "/order/202507/orders";
     const r2 = await fetch(build(p2, { ids: orderId }), { headers: hdr });
@@ -44,7 +42,6 @@ async function fetchPackage(shopId: string, orderId: string) {
     const pk2 = o?.packages?.[0];
     const id2 = pick(pk2);
     if (id2) return { packageId: id2, tracking: pk2?.tracking_number ?? null, token: t, debug: null };
-    // DUMP isi mentah packages supaya kelihatan strukturnya
     return {
       packageId: null,
       tracking: null,
@@ -64,7 +61,8 @@ async function tryShip(shopId: string, orderId: string) {
     if (!packageId) {
       return { orderId, ok: false, code: "NO_PACKAGE_ID", message: `package_id tidak ditemukan. ${debug}` };
     }
-    const path = `/order/202309/orders/${orderId}/packages/${packageId}/ship`;
+    // PATH BENAR: level package, bukan nested di order
+    const path = `/order/202309/packages/${packageId}/ship`;
     const ts = Math.floor(Date.now() / 1000).toString();
     const p: Record<string, string> = { app_key: appKey, timestamp: ts, shop_cipher: token.shop_cipher };
     p.sign = sign(path, p, appSecret);

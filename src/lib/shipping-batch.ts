@@ -57,18 +57,21 @@ async function tryShip(shopId: string, orderId: string) {
   const appKey = process.env.TIKTOK_APP_KEY!;
   const appSecret = process.env.TIKTOK_APP_SECRET!;
   try {
-    const { packageId, tracking, token, debug } = await fetchPackage(shopId, orderId);
+    const { packageId, token, debug } = await fetchPackage(shopId, orderId);
     if (!packageId) {
       return { orderId, ok: false, code: "NO_PACKAGE_ID", message: `package_id tidak ditemukan. ${debug}` };
     }
-    // PATH BENAR: level package, bukan nested di order
-    const path = `/order/202309/packages/${packageId}/ship`;
+
+    // PATH BENAR (modul fulfillment, bukan order)
+    const path = `/fulfillment/202309/packages/${packageId}/ship`;
     const ts = Math.floor(Date.now() / 1000).toString();
     const p: Record<string, string> = { app_key: appKey, timestamp: ts, shop_cipher: token.shop_cipher };
     p.sign = sign(path, p, appSecret);
     const url = `${tiktokApiBase()}${path}?${new URLSearchParams(p).toString()}`;
-    const body: any = {};
-    if (tracking) body.tracking_number = tracking;
+
+    // Platform shipping: PICKUP, tanpa self_shipment
+    const body = { handover_method: "PICKUP" };
+
     const r = await fetch(url, {
       method: "POST",
       headers: { "x-tts-access-token": token.access_token, "Content-Type": "application/json" },
